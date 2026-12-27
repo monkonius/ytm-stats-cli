@@ -27,7 +27,7 @@ This writes `browser.json` to the current directory. The file contains your sess
 
 ### Local play tracking
 
-YouTube Music returns one history entry per unique track. `ytm-stats sync` snapshots your history to a local SQLite database at `~/.local/share/ytm-stats/history.db` and logs newly played tracks over time.
+YouTube Music returns one history entry per unique track. `ytm-stats sync` snapshots your history to a local SQLite database at `~/.local/share/ytm-stats/history.db` and logs newly played tracks over time. `top-artists`, `top-songs`, `recent`, and `summary` automatically sync first when the last sync is at least 60 seconds old, and fall back to saved local data with a warning when offline or when headers expire. `ytm-stats status` stays read-only so you can verify scheduled background runs.
 
 ```bash
 source .venv/bin/activate
@@ -65,6 +65,7 @@ ytm-stats summary --live            # Query YouTube Music directly and skip the 
 | `-p`, `--period TEXT` | `top-artists`, `top-songs`, `recent`, `summary` | `all` | Rolling time window: `7d`, `30d`, `90d`, or `all`. |
 | `--since YYYY-MM-DD` | `top-artists`, `top-songs`, `recent`, `summary` | None | Plays on or after local midnight on this date. Cannot combine with `--period` or `--live`. |
 | `--live` | `top-artists`, `top-songs`, `recent`, `summary` | Off | Query YouTube Music directly and skip the local database. |
+| `--no-sync` | `top-artists`, `top-songs`, `recent`, `summary` | Off | Read the local database without syncing first. |
 | `-q`, `--quiet` | `sync` | Off | Suppress output on a successful sync. |
 | `--interval INT` | `schedule install` | `10` | Minutes between background syncs. Minimum is 1. |
 

@@ -9,7 +9,7 @@ from rich.console import Console
 from ytm_stats import analytics, display, schedule
 from ytm_stats.client import AUTH_HINT, AuthError, ClientError, History, fetch_history, load_client
 from ytm_stats.store import DEFAULT_DB_PATH, PlayStore
-from ytm_stats.sync import sync_once
+from ytm_stats.sync import is_sync_stale, sync_once
 
 app = typer.Typer(
     help="Personal listening stats from your YouTube Music history.",
@@ -20,6 +20,7 @@ app = typer.Typer(
         "  -p, --period TEXT   Time window: 7d, 30d, 90d, or all (default: all)\n"
         "  --since YYYY-MM-DD  Plays on or after a local date\n"
         "  --live              Query YouTube Music directly, skip local database\n"
+        "  --no-sync           Read the local database without syncing first\n"
         "\n"
         "\b\n"
         "Other command options:\n"
@@ -48,6 +49,7 @@ Limit = Annotated[int, typer.Option("--limit", "-n", min=1, help="Number of rows
 Period = Annotated[str, typer.Option("--period", "-p", help="Time window: 7d, 30d, 90d, or all.")]
 Since = Annotated[str | None, typer.Option("--since", help="Only include plays on/after YYYY-MM-DD.")]
 Live = Annotated[bool, typer.Option("--live", help="Query YouTube Music live instead of the local database.")]
+NoSync = Annotated[bool, typer.Option("--no-sync", help="Read the local database without syncing first.")]
 
 
 @dataclass(frozen=True)
@@ -115,9 +117,12 @@ def _load_live_history(cfg: AppConfig) -> History:
     return history
 
 
-def _load_entries(ctx: typer.Context, period: str, since: str | None, live: bool) -> History:
+def _load_entries(ctx: typer.Context, period: str, since: str | None, live: bool, no_sync: bool) -> History:
     cfg = _config(ctx)
     if live:
+        if no_sync:
+            err_console.print(display.error_panel("--no-sync cannot be combined with --live."))
+            raise typer.Exit(code=1)
         if period.lower() != "all" or since is not None:
             err_console.print(
                 display.error_panel(
@@ -130,17 +135,46 @@ def _load_entries(ctx: typer.Context, period: str, since: str | None, live: bool
     cutoff = _resolve_since(period, since)
     store = PlayStore(cfg.db)
     state = store.get_sync_state()
-    if state is None:
+    had_baseline = state is not None and bool(state.synced_at)
+
+    if not no_sync and (state is None or not state.synced_at or is_sync_stale(state.synced_at)):
+        try:
+            result = sync_once(cfg.auth, cfg.db)
+        except AuthError as exc:
+            if not had_baseline:
+                err_console.print(display.error_panel(str(exc), AUTH_HINT))
+                raise typer.Exit(code=1) from None
+        except ClientError as exc:
+            if not had_baseline:
+                err_console.print(display.error_panel(str(exc)))
+                raise typer.Exit(code=1) from None
+        else:
+            if result.seeded:
+                console.print(
+                    f"[green]Initialized baseline snapshot[/green] with {result.total_history} tracks. "
+                    "Keep listening and run again to see play counts."
+                )
+                raise typer.Exit()
+            if result.anchor_lost:
+                err_console.print(
+                    display.warning_panel(
+                        "History overlap was lost because more than 200 tracks were played or history was cleared. "
+                        "Reset the snapshot without logging plays."
+                    )
+                )
+        state = store.get_sync_state()
+
+    if state is None or not state.synced_at:
         console.print(
             "[yellow]Local history database has not been initialized yet.[/yellow] "
-            "Run [bold]ytm-stats sync[/bold] first, or pass [bold]--live[/bold]."
+            "Run [bold]ytm-stats sync[/bold] first, omit [bold]--no-sync[/bold], or pass [bold]--live[/bold]."
         )
         raise typer.Exit()
 
     if state.last_error:
         err_console.print(
             display.warning_panel(
-                f"Last background sync failed: {state.last_error}",
+                f"Last sync failed: {state.last_error}",
                 "Fix the issue and run ytm-stats sync. If headers expired, refresh browser.json.",
             )
         )
@@ -213,9 +247,11 @@ def top_artists(
     period: Period = "all",
     since: Since = None,
     live: Live = False,
+    no_sync: NoSync = False,
 ) -> None:
     """Most-played artists."""
-    console.print(display.artists_table(analytics.top_artists(_load_entries(ctx, period, since, live), limit)))
+    entries = _load_entries(ctx, period, since, live, no_sync)
+    console.print(display.artists_table(analytics.top_artists(entries, limit)))
 
 
 @app.command("top-songs")
@@ -225,9 +261,11 @@ def top_songs(
     period: Period = "all",
     since: Since = None,
     live: Live = False,
+    no_sync: NoSync = False,
 ) -> None:
     """Most-played tracks."""
-    console.print(display.songs_table(analytics.top_songs(_load_entries(ctx, period, since, live), limit)))
+    entries = _load_entries(ctx, period, since, live, no_sync)
+    console.print(display.songs_table(analytics.top_songs(entries, limit)))
 
 
 @app.command("recent")
@@ -237,9 +275,11 @@ def recent(
     period: Period = "all",
     since: Since = None,
     live: Live = False,
+    no_sync: NoSync = False,
 ) -> None:
     """Most recently played tracks in chronological order."""
-    console.print(display.recent_table(analytics.recent_tracks(_load_entries(ctx, period, since, live), limit)))
+    entries = _load_entries(ctx, period, since, live, no_sync)
+    console.print(display.recent_table(analytics.recent_tracks(entries, limit)))
 
 
 @app.command("summary")
@@ -249,9 +289,10 @@ def summary(
     period: Period = "all",
     since: Since = None,
     live: Live = False,
+    no_sync: NoSync = False,
 ) -> None:
     """Top artists and top songs side by side."""
-    entries = _load_entries(ctx, period, since, live)
+    entries = _load_entries(ctx, period, since, live, no_sync)
     console.print(display.summary_view(analytics.top_artists(entries, limit), analytics.top_songs(entries, limit)))
 
 

@@ -7,6 +7,8 @@ from ytm_stats.analytics import Entry, artist_label, title_of
 from ytm_stats.client import ClientError, History, fetch_history, load_client
 from ytm_stats.store import PlayStore, sync_lock
 
+AUTO_SYNC_COOLDOWN_SECONDS = 60
+
 
 @dataclass(frozen=True)
 class DiffResult:
@@ -30,6 +32,20 @@ def track_key(entry: Entry) -> str:
     if video_id:
         return f"vid:{video_id}"
     return f"meta:{title_of(entry)}\x00{artist_label(entry)}"
+
+
+def is_sync_stale(
+    synced_at: str | None,
+    now: datetime | None = None,
+    cooldown_seconds: int = AUTO_SYNC_COOLDOWN_SECONDS,
+) -> bool:
+    if not synced_at:
+        return True
+    last = datetime.fromisoformat(synced_at)
+    if last.tzinfo is None:
+        last = last.replace(tzinfo=UTC)
+    current = (now or datetime.now(UTC)).astimezone(UTC)
+    return (current - last.astimezone(UTC)).total_seconds() >= cooldown_seconds
 
 
 def diff_history(

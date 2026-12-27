@@ -4,7 +4,7 @@ import pytest
 
 from ytm_stats.client import AuthError
 from ytm_stats.store import PlayStore
-from ytm_stats.sync import diff_history, sync_once, track_key
+from ytm_stats.sync import diff_history, is_sync_stale, sync_once, track_key
 
 
 def entry(video_id: str, title: str | None = None, artist: str = "Artist") -> dict:
@@ -135,3 +135,12 @@ def test_sync_once_records_and_clears_auth_error(tmp_path):
     assert refreshed is not None
     assert refreshed.last_error is None
     assert refreshed.last_error_at is None
+
+
+def test_is_sync_stale_respects_cooldown():
+    now = datetime(2026, 12, 27, 12, 0, tzinfo=UTC)
+    assert is_sync_stale(None, now=now) is True
+    assert is_sync_stale("", now=now) is True
+    assert is_sync_stale(datetime(2026, 12, 27, 11, 59, 30, tzinfo=UTC).isoformat(), now=now) is False
+    assert is_sync_stale(datetime(2026, 12, 27, 11, 59, 0, tzinfo=UTC).isoformat(), now=now) is True
+    assert is_sync_stale(datetime(2026, 12, 27, 11, 58, 0, tzinfo=UTC).isoformat(), now=now) is True
