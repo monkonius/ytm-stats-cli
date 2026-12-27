@@ -13,6 +13,21 @@ from ytm_stats.sync import sync_once
 
 app = typer.Typer(
     help="Personal listening stats from your YouTube Music history.",
+    epilog=(
+        "\b\n"
+        "Stats command options (top-artists, top-songs, recent, summary):\n"
+        "  -n, --limit INT     Rows to show (defaults: 10, 10, 15, 5)\n"
+        "  -p, --period TEXT   Time window: 7d, 30d, 90d, or all (default: all)\n"
+        "  --since YYYY-MM-DD  Plays on or after a local date\n"
+        "  --live              Query YouTube Music directly, skip local database\n"
+        "\n"
+        "\b\n"
+        "Other command options:\n"
+        "  sync -q, --quiet             Suppress output on a successful sync\n"
+        "  schedule install --interval  Minutes between syncs (default: 10)\n"
+        "\n"
+        "Run `ytm-stats COMMAND --help` for full details on any command."
+    ),
     no_args_is_help=True,
     add_completion=False,
     # Locals include the parsed auth headers (cookies), so never print them in tracebacks.

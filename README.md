@@ -48,14 +48,25 @@ ytm-stats schedule status
 ytm-stats schedule uninstall
 ```
 
-### Global options and live mode
+### Options
 
-`--auth` reads the `YTM_STATS_AUTH` environment variable and defaults to `./browser.json`. `--db` reads the `YTM_STATS_DB` environment variable and defaults to `~/.local/share/ytm-stats/history.db`. Pass both options before the subcommand.
+Pass global options before the subcommand, and command options after it.
 
 ```bash
 ytm-stats --auth ~/secrets/browser.json --db ~/data/ytm.db sync
 ytm-stats summary --live            # Query YouTube Music directly and skip the local database.
 ```
+
+| Flag | Scope | Default | Description |
+|---|---|---|---|
+| `--auth PATH` | Global | `./browser.json` | Path to `browser.json` auth headers. Also reads `YTM_STATS_AUTH`. |
+| `--db PATH` | Global | `~/.local/share/ytm-stats/history.db` | Path to the local SQLite database. Also reads `YTM_STATS_DB`. |
+| `-n`, `--limit INT` | `top-artists`, `top-songs`, `recent`, `summary` | `10` (`15` for `recent`, `5` for `summary`) | Number of rows to show. Minimum is 1. |
+| `-p`, `--period TEXT` | `top-artists`, `top-songs`, `recent`, `summary` | `all` | Rolling time window: `7d`, `30d`, `90d`, or `all`. |
+| `--since YYYY-MM-DD` | `top-artists`, `top-songs`, `recent`, `summary` | None | Plays on or after local midnight on this date. Cannot combine with `--period` or `--live`. |
+| `--live` | `top-artists`, `top-songs`, `recent`, `summary` | Off | Query YouTube Music directly and skip the local database. |
+| `-q`, `--quiet` | `sync` | Off | Suppress output on a successful sync. |
+| `--interval INT` | `schedule install` | `10` | Minutes between background syncs. Minimum is 1. |
 
 ### Data caveats
 
