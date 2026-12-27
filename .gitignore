@@ -1,6 +1,9 @@
 # Secrets
 browser.json
 
+# Local notes
+HANDOFF.md
+
 # Environments
 .venv/
 venv/

@@ -14,7 +14,7 @@ pip install -e ".[dev]"
 
 ### Authenticate (`browser.json`)
 
-`ytm-stats` uses [ytmusicapi browser authentication](https://ytmusicapi.readthedocs.io/en/stable/setup/browser.html).
+`ytm-stats-cli` uses [ytmusicapi browser authentication](https://ytmusicapi.readthedocs.io/en/stable/setup/browser.html).
 
 1. Open https://music.youtube.com in a signed-in Private or Incognito window and open DevTools Network tab.
 2. Filter for `/browse` and click around until a POST request to `browse` appears.
