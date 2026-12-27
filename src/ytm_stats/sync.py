@@ -1,0 +1,106 @@
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+
+from ytm_stats.analytics import Entry, artist_label, title_of
+from ytm_stats.client import ClientError, History, fetch_history, load_client
+from ytm_stats.store import PlayStore, sync_lock
+
+
+@dataclass(frozen=True)
+class DiffResult:
+    new_entries: list[Entry]
+    snapshot: list[str]
+    seeded: bool
+    anchor_lost: bool
+
+
+@dataclass(frozen=True)
+class SyncSummary:
+    recorded: int
+    seeded: bool
+    anchor_lost: bool
+    total_history: int
+    synced_at: str
+
+
+def track_key(entry: Entry) -> str:
+    video_id = entry.get("videoId")
+    if video_id:
+        return f"vid:{video_id}"
+    return f"meta:{title_of(entry)}\x00{artist_label(entry)}"
+
+
+def diff_history(
+    previous_keys: list[str],
+    current_history: list[Entry],
+    anchor_size: int = 3,
+) -> DiffResult:
+    if not current_history:
+        return DiffResult([], list(previous_keys), seeded=False, anchor_lost=False)
+
+    current_keys = [track_key(entry) for entry in current_history]
+    if not previous_keys:
+        return DiffResult([], current_keys, seeded=True, anchor_lost=False)
+
+    prev_pos: dict[str, int] = {}
+    for idx, key in enumerate(previous_keys):
+        prev_pos.setdefault(key, idx)
+
+    mapped = [prev_pos.get(key) for key in current_keys]
+    n_prev = len(previous_keys)
+    n_curr = len(current_keys)
+
+    for k in range(n_curr):
+        remaining = n_curr - k
+        required = min(anchor_size, n_prev, remaining)
+        # Prevent a stray single-track match deep in history from acting as an anchor.
+        if n_prev >= anchor_size and remaining < anchor_size:
+            head_pos = mapped[k]
+            if head_pos is None or head_pos >= anchor_size:
+                continue
+        window = [pos for pos in mapped[k : k + required] if pos is not None]
+        if len(window) != required:
+            continue
+        if all(window[i] < window[i + 1] for i in range(required - 1)):
+            # Store oldest to newest so row ids follow chronological order.
+            return DiffResult(
+                new_entries=list(reversed(current_history[:k])),
+                snapshot=current_keys,
+                seeded=False,
+                anchor_lost=False,
+            )
+
+    return DiffResult([], current_keys, seeded=False, anchor_lost=True)
+
+
+def sync_once(
+    auth_path: Path,
+    db_path: Path,
+    fetcher: Callable[[Path], History] | None = None,
+    now: datetime | None = None,
+) -> SyncSummary:
+    timestamp = (now or datetime.now(UTC)).astimezone(UTC).isoformat()
+    load_history = fetcher or (lambda path: fetch_history(load_client(path)))
+
+    with sync_lock(db_path):
+        store = PlayStore(db_path)
+        store.initialize()
+        try:
+            history = load_history(auth_path)
+        except ClientError as exc:
+            store.record_sync_error(str(exc), timestamp)
+            raise
+
+        state = store.get_sync_state()
+        previous_keys = state.snapshot if state is not None else []
+        diff = diff_history(previous_keys, history)
+        recorded = store.save_sync_result(diff.new_entries, diff.snapshot, timestamp)
+        return SyncSummary(
+            recorded=recorded,
+            seeded=diff.seeded,
+            anchor_lost=diff.anchor_lost,
+            total_history=len(history),
+            synced_at=timestamp,
+        )

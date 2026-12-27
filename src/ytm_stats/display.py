@@ -5,6 +5,11 @@ from rich.table import Table
 from rich.text import Text
 
 from ytm_stats.analytics import ArtistCount, SongCount, Track
+from ytm_stats.store import StoreStats, format_local_timestamp
+
+
+def _format_ts(iso_ts: str | None) -> str:
+    return format_local_timestamp(iso_ts) if iso_ts else "-"
 
 
 def _ranked_table(title: str, *columns: str) -> Table:
@@ -31,7 +36,7 @@ def songs_table(songs: list[SongCount]) -> Table:
 
 
 def recent_table(tracks: list[Track]) -> Table:
-    table = Table(title="Recently played (oldest → newest)", title_justify="left", title_style="bold magenta")
+    table = Table(title="Recently played, oldest to newest", title_justify="left", title_style="bold magenta")
     table.add_column("Played", style="dim")
     table.add_column("Title")
     table.add_column("Artist")
@@ -41,8 +46,35 @@ def recent_table(tracks: list[Track]) -> Table:
     return table
 
 
+def status_table(stats: StoreStats) -> Table:
+    table = Table(title="Local history store", title_justify="left", title_style="bold magenta", show_header=False)
+    table.add_column("Field", style="bold")
+    table.add_column("Value")
+    table.add_row("Database", Text(str(stats.db_path)))
+    table.add_row("Total plays", str(stats.total_plays))
+    table.add_row("Unique tracks", str(stats.unique_tracks))
+    table.add_row("First play", _format_ts(stats.first_play_at))
+    table.add_row("Latest play", _format_ts(stats.last_play_at))
+    table.add_row("Last sync", _format_ts(stats.last_synced_at))
+    if stats.last_error:
+        err_text = Text(f"Error ({_format_ts(stats.last_error_at)}): {stats.last_error}", style="red")
+    elif stats.last_synced_at:
+        err_text = Text("OK", style="green")
+    else:
+        err_text = Text("Not synced yet", style="yellow")
+    table.add_row("Sync health", err_text)
+    return table
+
+
 def summary_view(artists: list[ArtistCount], songs: list[SongCount]) -> RenderableType:
     return Columns([artists_table(artists), songs_table(songs)], padding=(1, 4))
+
+
+def warning_panel(message: str, hint: str | None = None) -> Panel:
+    body = Text(message, style="bold")
+    if hint:
+        body.append("\n\n").append(hint)
+    return Panel(body, title="ytm-stats warning", title_align="left", border_style="yellow", expand=False)
 
 
 def error_panel(message: str, hint: str | None = None) -> Panel:

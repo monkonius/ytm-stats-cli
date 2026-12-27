@@ -1,88 +1,75 @@
-# ytm-stats — Session Handoff
+# ytm-stats session handoff
 
-_Last updated: 2026-12-27_
+Updated 2026-12-27.
 
-**In one line:** a working Typer + Rich CLI that reads YouTube Music history through `ytmusicapi`. `top-songs` is close to useless because YouTube Music's history keeps one entry per track. **The next step is waiting on a user decision** about how to get real play counts (see [Open decision](#open-decision-blocking)).
+This Typer and Rich CLI snapshots YouTube Music history through `ytmusicapi` into a local SQLite database to count plays over time. It includes an optional macOS `launchd` background schedule and a `--live` fallback.
 
 ## Current state
 
 | Area | Status |
 |---|---|
-| Scaffold (`pyproject.toml`, `src/` layout, `.gitignore`, `README.md`) | Done |
-| `client.py`, `analytics.py`, `display.py`, `cli.py` | Done, tested against the live account |
-| `tests/test_analytics.py` (9 tests, mocked `get_history()` payloads) | Passing |
-| `ytm-stats --help` entrypoint | Working |
-| Git | **No repo initialized.** The user requires explicit confirmation before any state-changing git command. |
+| Baseline v0.1.0 | Committed on `main` as `47be887` and pushed to the public repository https://github.com/monkonius/ytm-stats-cli. `browser.json` is excluded and absent remotely. |
+| Option 1 build | SQLite storage, `sync`, `status`, `schedule`, `--period`, `--since`, and `--live` are implemented locally and left uncommitted for review. |
+| Test suite | Passing tests in `tests/test_analytics.py`, `tests/test_sync.py`, and `tests/test_store.py`. |
+| Git policy | Ask the user for explicit confirmation before any state-changing Git command. |
 
 ### Files
-- `src/ytm_stats/cli.py`: Typer app. The global `--auth` option (default `./browser.json`) is stored in `ctx.obj` and must come **before** the subcommand. Commands: `top-artists` (default `--limit` 10), `top-songs` (10), `recent` (15), `summary` (5). `-n` is short for `--limit`, minimum 1. Every command loads history through `_history()`, which turns `AuthError`/`ClientError` into a Rich error panel and exit code 1. Empty history prints a notice and exits 0.
-- `src/ytm_stats/client.py`: `load_client(Path) -> YTMusic` and `fetch_history(YTMusic) -> History`. Exceptions: `ClientError`, plus `AuthError(ClientError)`, which adds the `AUTH_HINT` telling the user to run `ytmusicapi browser`.
-- `src/ytm_stats/analytics.py`: pure functions over `Mapping` entries: `top_artists`, `top_songs`, `recent_tracks`. They return frozen dataclasses `ArtistCount`, `SongCount`, `Track`.
-- `src/ytm_stats/display.py`: Rich tables (`artists_table`, `songs_table`, `recent_table`), `summary_view` (a `Columns` layout that stacks the tables when the terminal is narrow), and `error_panel`.
 
-### Behavior decisions already made
-- **`recent`** takes the N latest entries and shows them **oldest → newest**, reading the user's "chronological order" literally. The user hasn't objected; reversing it is a one-line change in `recent_tracks`.
-- **Multi-artist tracks** count toward each artist. Duplicate or empty artist names within one entry are ignored.
-- **Ties** keep most-recent-first order (`Counter.most_common` is stable).
-- **`top_songs` grouping** uses `videoId`, falling back to `(title, artist)` when it's missing.
-- **All user-supplied strings go into `rich.text.Text`**, so titles like `[Official Video]` aren't parsed as Rich markup.
-- **`pretty_exceptions_show_locals=False`** on the Typer app, because locals include the cookie headers.
+- `src/ytm_stats/__main__.py` provides the `python -m ytm_stats` entrypoint used by `launchd`.
+- `src/ytm_stats/cli.py` defines the Typer app with global `--auth` (`YTM_STATS_AUTH`, default `./browser.json`) and `--db` (`YTM_STATS_DB`, default `~/.local/share/ytm-stats/history.db`). Subcommands are `sync`, `status`, `schedule` (`install`, `uninstall`, `status`), `top-artists`, `top-songs`, `recent`, and `summary`. Stats commands read the local SQLite database by default and accept `--period` (`7d`, `30d`, `90d`, `all`), `--since YYYY-MM-DD`, and `--live`.
+- `src/ytm_stats/client.py` provides `load_client` and `fetch_history`, plus `ClientError` and `AuthError`.
+- `src/ytm_stats/store.py` provides `PlayStore` with WAL-mode SQLite tables `plays` and `sync_state`, `sync_lock` using `fcntl.flock`, and `format_local_timestamp`. Rows normalize into the `Entry` shape expected by `analytics.py`.
+- `src/ytm_stats/sync.py` provides `diff_history` with a three-item strictly increasing anchor match, clean cold-start baseline, and zero-overlap `anchor_lost` guard. `sync_once` coordinates locking, syncing, and storing or clearing `sync_state.last_error`.
+- `src/ytm_stats/schedule.py` generates and manages the macOS `launchd` agent `com.ytm-stats.sync`. Tests do not install a real agent.
+- `src/ytm_stats/analytics.py` defines `top_artists`, `top_songs`, and `recent_tracks` over `Entry` mappings.
+- `src/ytm_stats/display.py` builds the Rich tables (`artists_table`, `songs_table`, `recent_table`, `status_table`), `summary_view`, `warning_panel`, and `error_panel`.
 
-## Verified facts (don't re-research)
+### Behavior decisions
+
+- `recent` takes the latest N entries and renders them from oldest to newest.
+- Multi-artist tracks count toward each credited artist. Duplicate and empty artist names are ignored.
+- Ties keep most-recent-first order because `Counter.most_common` is stable.
+- `top_songs` groups by `videoId` and falls back to `(title, artist)` when `videoId` is missing.
+- Cold-start sync stores the initial 200-track snapshot in `sync_state` without inserting fake timestamps into `plays`.
+- `--since YYYY-MM-DD` interprets the date as local midnight converted to UTC and cannot be combined with a non-default `--period`.
+- All user-supplied strings are wrapped in `rich.text.Text`, and `pretty_exceptions_show_locals=False` keeps cookies out of tracebacks.
+
+## Verified facts
 
 | Fact | How verified |
 |---|---|
-| `ytmusicapi` 1.12.5 `get_history()` entries have the keys `videoId`, `title`, `artists` (list of `{name, id}` or `None`), `album` (`{name, id}` or `None`), `duration`, `played` (a bucket label), and `feedbackToken` | Read the installed source (`mixins/library.py`, `parsers/playlists.py`) |
-| History has **no timestamps**, only labels such as `Today`, `Last week`, `December 2026` | Live call |
-| **History has one entry per track:** the live call returned 200 entries and 200 unique `videoId`s | Live call on the user's account |
-| **A signed-out or expired session returns HTTP 200** with a "Sign in to view your history" `messageRenderer`. `get_history()` then raises `YTMusicServerError(None)`, which `fetch_history` treats as `AuthError` | Live call with fake headers |
-| A non-JSON reply (for example from a proxy) raises `JSONDecodeError`, because ytmusicapi calls `json.loads` before checking the status code. Treated as `ClientError` | Seen in the sandbox |
-| Browser auth needs both `cookie` and `authorization` (containing `SAPISIDHASH`). Without `authorization`, ytmusicapi falls back to OAuth and gives a confusing error, which is why `load_client` checks for both headers itself | Read source (`auth/auth_parse.py`); checked the user's `browser.json` key names only |
-| `ytmusicapi` has **no** play-count or Recap endpoint | Searched the installed source |
-| YouTube Data API v3 watch history (`HL`) returns `403 watchHistoryNotAccessible` | Web search |
+| `ytmusicapi` 1.12.5 `get_history()` returns `videoId`, `title`, `artists`, `album`, `duration`, `played`, and `feedbackToken`. | Read installed source in `mixins/library.py` and `parsers/playlists.py`. |
+| History has no timestamps, only bucket labels such as `Today` and `Last week`, and keeps one entry per track (200 entries and 200 unique `videoId` values). | Live API call. |
+| `feedbackToken` rotates on every fetch. Two `get_history()` calls 2 seconds apart with identical top 10 `videoId` values returned different `feedbackToken` values (`same_top_tok: False`, `top10_toks_same: False`). | Live API probe on 2026-12-27. |
+| Signed-out or expired sessions return HTTP 200 with a "Sign in" `messageRenderer`, which raises `YTMusicServerError(None)` and maps to `AuthError`. | Live API call with fake headers. |
+| Non-JSON replies raise `JSONDecodeError` and map to `ClientError`. | Sandbox run. |
+| `ytmusicapi` has no play-count or Recap endpoint, and YouTube Data API v3 watch history (`HL`) returns `403 watchHistoryNotAccessible`. | Source inspection and web search. |
 
-## Open decision (blocking)
+## Known caveats
 
-The user said `top-songs` is useless as it stands and asked for alternatives. The options below were presented; **the user hasn't chosen one yet. Ask before implementing.**
-
-1. **Google Takeout import (recommended).** Add a `--takeout PATH` source using `watch-history.json`, which has one entry per play with an ISO `time`. This is the only official source with exact counts and past history.
-2. **Local snapshots.** A `ytm-stats sync` command saves history to a local file such as SQLite and counts replays by watching tracks move back to the top. It only counts from the first sync, and replays of the same track between two syncs count once.
-3. **Last.fm scrobbling.** Accurate, but only from setup onward, and it depends on a third-party service.
-4. **Remove the `Plays` column from `top-songs`** as a stopgap.
-
-Rejected: scraping myactivity.google.com (no API, fragile, likely against Google's terms).
-
-### If Takeout is chosen: plan
-1. **Get a real export from the user first.** At takeout.google.com, select only **YouTube and YouTube Music** → history only → **JSON** format. Inspect the real file **before** writing the parser.
-2. **Unverified, so confirm against the real file:**
-   - Which field tells YouTube Music plays apart from regular YouTube videos (`header` vs `products`, and their values). Web sources disagree.
-   - Whether repeat plays really appear as separate entries.
-   - How deleted or private items and ads appear (`subtitles` is missing or empty?).
-   - Whether `title` always starts with `"Watched "`.
-3. **Expected entry shape** (unverified): `{"header", "title": "Watched …", "titleUrl": "https://www.youtube.com/watch?v=ID", "subtitles": [{"name": "Artist - Topic", "url"}], "time": "ISO-8601Z", "products": [...]}`.
-4. **Suggested design:**
-   - A new `src/ytm_stats/takeout.py` that loads the file and normalizes entries into the same mapping shape `analytics.py` already uses (`videoId`, `title`, `artists`, `played`). That lets `top_artists` and `top_songs` work unchanged.
-   - Strip the `" - Topic"` suffix from artist names.
-   - Add `--takeout PATH` as a global option in the `cli.py` callback, and consider `--since YYYY-MM-DD`.
-   - Keep `ytmusicapi` as the default source and for `recent`.
-5. **Tests:** fixture-based tests for the parser and normalizer in `tests/test_takeout.py`. No network.
-6. **Update `README.md`:** the "Data caveats" section and the Takeout export steps.
+- Back-to-back loops of the same track stay at index 0 and are invisible to positional diffing.
+- Multiple replays of the same track inside one sync interval collapse into one play.
+- Quick skips cannot be filtered because `get_history()` omits play duration.
+- When `browser.json` expires, background `sync` writes `sync_state.last_error`. Subsequent stats commands show a warning panel until the headers are refreshed and `ytm-stats sync` succeeds.
 
 ## Environment and commands
 
-- **venv:** `.venv`, created by `uv` with **CPython 3.13.17** (the project requires Python ≥ 3.11). Installed with `uv pip install --python .venv/bin/python -e ".[dev]"`.
-- **Network:** PyPI and YouTube calls are blocked in the agent sandbox and need sandbox bypass (user approval). Tests and `--help` run fully sandboxed.
-- **`browser.json`:** in the project root, belongs to the user, and contains live session cookies. **Never print or read its values.** Checking key names is fine. It's git-ignored.
+The `.venv` environment uses uv CPython 3.13.17, and the project requires Python 3.11 or newer. Stale paths left after renaming `ytm-stats` to `ytm-stats-cli` were repaired in `.venv/bin/*` and `.venv/lib/python3.13/site-packages/_editable_impl_ytm_stats.pth`.
+
+`browser.json` sits in the project root, holds live session cookies, and is git-ignored. Never print or read its values.
 
 ```bash
-.venv/bin/pytest -q                     # 9 passed
-.venv/bin/ytm-stats --help
-.venv/bin/ytm-stats summary             # live, needs network
-.venv/bin/ytm-stats --auth missing.json summary; echo $?   # error panel, exit 1
+source .venv/bin/activate
+pytest -q
+ytm-stats --help
+ytm-stats sync
+ytm-stats status
+ytm-stats summary --live
 ```
 
-## User rules to respect
-- **No filler comments, no speculative abstractions, no broad `try/except`.** Comment only to explain a non-obvious *why*.
-- **Verify before claiming.** Inspect the installed source or official docs, and cite sources.
-- **Ask before any state-changing git command** (commit, push, and so on).
-- **Keep responses concise**, and use tables for comparisons.
+## User rules
+
+- Write no filler comments, speculative abstractions, or broad `try/except` blocks.
+- Verify facts before claiming them.
+- Ask before any state-changing Git command such as commit or push.
+- Keep responses concise and use tables for comparisons.

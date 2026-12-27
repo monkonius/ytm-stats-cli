@@ -1,11 +1,15 @@
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Annotated
 
 import typer
 from rich.console import Console
 
-from ytm_stats import analytics, display
+from ytm_stats import analytics, display, schedule
 from ytm_stats.client import AUTH_HINT, AuthError, ClientError, History, fetch_history, load_client
+from ytm_stats.store import DEFAULT_DB_PATH, PlayStore
+from ytm_stats.sync import sync_once
 
 app = typer.Typer(
     help="Personal listening stats from your YouTube Music history.",
@@ -14,24 +18,76 @@ app = typer.Typer(
     # Locals include the parsed auth headers (cookies), so never print them in tracebacks.
     pretty_exceptions_show_locals=False,
 )
+schedule_app = typer.Typer(
+    help="Manage periodic background syncing via macOS launchd.",
+    no_args_is_help=True,
+)
+app.add_typer(schedule_app, name="schedule")
+
 console = Console()
 err_console = Console(stderr=True)
 
+_PERIOD_DAYS = {"7d": 7, "30d": 30, "90d": 90}
 
 Limit = Annotated[int, typer.Option("--limit", "-n", min=1, help="Number of rows to show.")]
+Period = Annotated[str, typer.Option("--period", "-p", help="Time window: 7d, 30d, 90d, or all.")]
+Since = Annotated[str | None, typer.Option("--since", help="Only include plays on/after YYYY-MM-DD.")]
+Live = Annotated[bool, typer.Option("--live", help="Query YouTube Music live instead of the local database.")]
+
+
+@dataclass(frozen=True)
+class AppConfig:
+    auth: Path
+    db: Path
 
 
 @app.callback()
 def main(
     ctx: typer.Context,
-    auth: Annotated[Path, typer.Option("--auth", help="Path to browser.json auth headers.")] = Path("browser.json"),
+    auth: Annotated[
+        Path,
+        typer.Option("--auth", envvar="YTM_STATS_AUTH", help="Path to browser.json auth headers."),
+    ] = Path("browser.json"),
+    db: Annotated[
+        Path,
+        typer.Option("--db", envvar="YTM_STATS_DB", help="Path to the local SQLite history database."),
+    ] = DEFAULT_DB_PATH,
 ) -> None:
-    ctx.obj = auth
+    ctx.obj = AppConfig(auth=auth, db=db)
 
 
-def _history(ctx: typer.Context) -> History:
+def _config(ctx: typer.Context) -> AppConfig:
+    return ctx.obj
+
+
+def _resolve_since(period: str, since: str | None) -> datetime | None:
+    if since is not None:
+        if period.lower() != "all":
+            err_console.print(display.error_panel("--period and --since cannot be used together."))
+            raise typer.Exit(code=1)
+        try:
+            parsed = datetime.strptime(since, "%Y-%m-%d")
+        except ValueError:
+            err_console.print(display.error_panel(f"Invalid date for --since: {since}", "Use YYYY-MM-DD format."))
+            raise typer.Exit(code=1) from None
+        local_tz = datetime.now().astimezone().tzinfo
+        return parsed.replace(tzinfo=local_tz).astimezone(UTC)
+
+    normalized = period.lower()
+    if normalized == "all":
+        return None
+    days = _PERIOD_DAYS.get(normalized)
+    if days is None:
+        err_console.print(
+            display.error_panel(f"Invalid --period value: {period}", "Choose one of: 7d, 30d, 90d, all.")
+        )
+        raise typer.Exit(code=1)
+    return datetime.now(UTC) - timedelta(days=days)
+
+
+def _load_live_history(cfg: AppConfig) -> History:
     try:
-        history = fetch_history(load_client(ctx.obj))
+        history = fetch_history(load_client(cfg.auth))
     except AuthError as exc:
         err_console.print(display.error_panel(str(exc), AUTH_HINT))
         raise typer.Exit(code=1) from None
@@ -44,26 +100,193 @@ def _history(ctx: typer.Context) -> History:
     return history
 
 
+def _load_entries(ctx: typer.Context, period: str, since: str | None, live: bool) -> History:
+    cfg = _config(ctx)
+    if live:
+        if period.lower() != "all" or since is not None:
+            err_console.print(
+                display.error_panel(
+                    "--period and --since require the local database and cannot be combined with --live."
+                )
+            )
+            raise typer.Exit(code=1)
+        return _load_live_history(cfg)
+
+    cutoff = _resolve_since(period, since)
+    store = PlayStore(cfg.db)
+    state = store.get_sync_state()
+    if state is None:
+        console.print(
+            "[yellow]Local history database has not been initialized yet.[/yellow] "
+            "Run [bold]ytm-stats sync[/bold] first, or pass [bold]--live[/bold]."
+        )
+        raise typer.Exit()
+
+    if state.last_error:
+        err_console.print(
+            display.warning_panel(
+                f"Last background sync failed: {state.last_error}",
+                "Fix the issue and run ytm-stats sync. If headers expired, refresh browser.json.",
+            )
+        )
+
+    entries = store.load_entries(since=cutoff)
+    if not entries:
+        if cutoff is not None:
+            console.print("[yellow]No plays recorded in the selected time window.[/yellow]")
+        else:
+            console.print(
+                "[yellow]Baseline saved, no new plays recorded yet.[/yellow] "
+                "Keep listening and run [bold]ytm-stats sync[/bold] again."
+            )
+        raise typer.Exit()
+    return entries
+
+
+@app.command("sync")
+def sync_cmd(
+    ctx: typer.Context,
+    quiet: Annotated[bool, typer.Option("--quiet", "-q", help="Suppress output on successful sync.")] = False,
+) -> None:
+    """Fetch recent YouTube Music history and log new plays to SQLite."""
+    cfg = _config(ctx)
+    try:
+        result = sync_once(cfg.auth, cfg.db)
+    except AuthError as exc:
+        err_console.print(display.error_panel(str(exc), AUTH_HINT))
+        raise typer.Exit(code=1) from None
+    except ClientError as exc:
+        err_console.print(display.error_panel(str(exc)))
+        raise typer.Exit(code=1) from None
+
+    if quiet:
+        if result.anchor_lost:
+            err_console.print(
+                display.warning_panel(
+                    "History overlap was lost because more than 200 tracks were played or history was cleared. "
+                    "Reset the snapshot without logging plays."
+                )
+            )
+        return
+
+    if result.seeded:
+        console.print(
+            f"[green]Initialized baseline snapshot[/green] with {result.total_history} tracks. "
+            "Future syncs will record new plays."
+        )
+    elif result.anchor_lost:
+        console.print(
+            "[yellow]History overlap was lost[/yellow] because more than 200 tracks were played or history was cleared. "
+            f"Reset the snapshot to {result.total_history} tracks without logging plays."
+        )
+    else:
+        noun = "play" if result.recorded == 1 else "plays"
+        console.print(f"[green]Recorded {result.recorded} new {noun}.[/green]")
+
+
+@app.command("status")
+def status_cmd(ctx: typer.Context) -> None:
+    """Show local history database statistics and sync health."""
+    store = PlayStore(_config(ctx).db)
+    console.print(display.status_table(store.stats()))
+
+
 @app.command("top-artists")
-def top_artists(ctx: typer.Context, limit: Limit = 10) -> None:
-    """Most-played recent artists."""
-    console.print(display.artists_table(analytics.top_artists(_history(ctx), limit)))
+def top_artists(
+    ctx: typer.Context,
+    limit: Limit = 10,
+    period: Period = "all",
+    since: Since = None,
+    live: Live = False,
+) -> None:
+    """Most-played artists."""
+    console.print(display.artists_table(analytics.top_artists(_load_entries(ctx, period, since, live), limit)))
 
 
 @app.command("top-songs")
-def top_songs(ctx: typer.Context, limit: Limit = 10) -> None:
-    """Most-played recent tracks."""
-    console.print(display.songs_table(analytics.top_songs(_history(ctx), limit)))
+def top_songs(
+    ctx: typer.Context,
+    limit: Limit = 10,
+    period: Period = "all",
+    since: Since = None,
+    live: Live = False,
+) -> None:
+    """Most-played tracks."""
+    console.print(display.songs_table(analytics.top_songs(_load_entries(ctx, period, since, live), limit)))
 
 
 @app.command("recent")
-def recent(ctx: typer.Context, limit: Limit = 15) -> None:
+def recent(
+    ctx: typer.Context,
+    limit: Limit = 15,
+    period: Period = "all",
+    since: Since = None,
+    live: Live = False,
+) -> None:
     """Most recently played tracks in chronological order."""
-    console.print(display.recent_table(analytics.recent_tracks(_history(ctx), limit)))
+    console.print(display.recent_table(analytics.recent_tracks(_load_entries(ctx, period, since, live), limit)))
 
 
 @app.command("summary")
-def summary(ctx: typer.Context, limit: Limit = 5) -> None:
+def summary(
+    ctx: typer.Context,
+    limit: Limit = 5,
+    period: Period = "all",
+    since: Since = None,
+    live: Live = False,
+) -> None:
     """Top artists and top songs side by side."""
-    history = _history(ctx)
-    console.print(display.summary_view(analytics.top_artists(history, limit), analytics.top_songs(history, limit)))
+    entries = _load_entries(ctx, period, since, live)
+    console.print(display.summary_view(analytics.top_artists(entries, limit), analytics.top_songs(entries, limit)))
+
+
+@schedule_app.command("install")
+def schedule_install(
+    ctx: typer.Context,
+    interval: Annotated[
+        int,
+        typer.Option("--interval", min=1, help="Sync interval in minutes."),
+    ] = 10,
+) -> None:
+    """Install and load a macOS launchd job to sync in the background."""
+    cfg = _config(ctx)
+    try:
+        plist_path = schedule.install_schedule(cfg.auth, cfg.db, interval_minutes=interval)
+    except schedule.ScheduleError as exc:
+        err_console.print(display.error_panel(str(exc)))
+        raise typer.Exit(code=1) from None
+    unit = "minute" if interval == 1 else "minutes"
+    console.print(f"[green]Installed launchd schedule[/green] running every {interval} {unit}: {plist_path}")
+
+
+@schedule_app.command("uninstall")
+def schedule_uninstall() -> None:
+    """Unload and remove the macOS launchd sync job."""
+    try:
+        removed = schedule.uninstall_schedule()
+    except schedule.ScheduleError as exc:
+        err_console.print(display.error_panel(str(exc)))
+        raise typer.Exit(code=1) from None
+    if removed:
+        console.print("[green]Removed launchd schedule.[/green]")
+    else:
+        console.print("[yellow]No launchd schedule was installed.[/yellow]")
+
+
+@schedule_app.command("status")
+def schedule_status_cmd() -> None:
+    """Show whether the macOS launchd sync job is installed and loaded."""
+    try:
+        info = schedule.schedule_status()
+    except schedule.ScheduleError as exc:
+        err_console.print(display.error_panel(str(exc)))
+        raise typer.Exit(code=1) from None
+    state = "loaded" if info.loaded else ("installed (not loaded)" if info.installed else "not installed")
+    console.print(f"Schedule: [bold]{state}[/bold]")
+    if info.installed:
+        console.print(f"Plist: {info.plist_path}")
+        if info.interval_minutes is not None:
+            unit = "minute" if info.interval_minutes == 1 else "minutes"
+            console.print(f"Interval: every {info.interval_minutes} {unit}")
+        if info.log_path is not None:
+            console.print(f"Log: {info.log_path}")

@@ -1,10 +1,10 @@
-# ytm-stats
+# ytm-stats-cli
 
 Personal listening stats from your YouTube Music history, rendered in the terminal.
 
 ## Setup
 
-Requires Python 3.11+.
+Install the project in a Python 3.11 or newer virtual environment.
 
 ```bash
 python3 -m venv .venv
@@ -14,41 +14,60 @@ pip install -e ".[dev]"
 
 ### Authenticate (`browser.json`)
 
-`ytm-stats` uses [ytmusicapi browser authentication](https://ytmusicapi.readthedocs.io/en/stable/setup/browser.html):
+`ytm-stats` uses [ytmusicapi browser authentication](https://ytmusicapi.readthedocs.io/en/stable/setup/browser.html).
 
-1. Open https://music.youtube.com in a signed-in browser and open DevTools → **Network**.
-2. Filter for `/browse`, click around until a POST request to `browse` appears.
-3. Copy its **request headers** (Firefox: *Copy Request Headers*; Chrome: select the raw request headers text).
-4. Run the following command, paste the headers, then press `Ctrl-D`:
+1. Open https://music.youtube.com in a signed-in Private or Incognito window and open DevTools Network tab.
+2. Filter for `/browse` and click around until a POST request to `browse` appears.
+3. Copy its request headers. In Firefox, select Copy Request Headers. In Chrome, select the raw request headers text.
+4. Run `ytmusicapi browser`, paste the headers, and press `Ctrl-D`.
 
-   ```bash
-   ytmusicapi browser
-   ```
-
-This writes `browser.json` to the current directory. It contains your session cookies — keep it private (it is git-ignored). Sessions expire; if `ytm-stats` reports expired headers, repeat these steps.
+This writes `browser.json` to the current directory. The file contains your session cookies, and `.gitignore` excludes it from Git. Keep it private. Copying headers from a fresh Incognito window and closing that window without signing out helps the session last longer. If `ytm-stats` reports expired headers, repeat these steps and run `ytm-stats sync` once to clear the error.
 
 ## Usage
 
+### Local play tracking
+
+YouTube Music returns one history entry per unique track. `ytm-stats sync` snapshots your history to a local SQLite database at `~/.local/share/ytm-stats/history.db` and logs newly played tracks over time.
+
 ```bash
-ytm-stats top-artists               # top 10 artists
-ytm-stats top-songs --limit 20      # top 20 tracks
-ytm-stats recent -n 15              # last 15 plays, oldest → newest
-ytm-stats summary                   # top 5 artists and songs side by side
-ytm-stats --auth ~/secrets/browser.json summary
+source .venv/bin/activate
+ytm-stats sync                      # First run saves baseline; later runs log new plays.
+ytm-stats status                    # Database counts, last sync time, and sync health.
+ytm-stats top-artists               # Top 10 artists from the local database.
+ytm-stats top-songs --limit 20      # Top 20 tracks with play counts.
+ytm-stats recent -n 15              # Last 15 logged plays, oldest to newest.
+ytm-stats summary -p 30d            # Last 30 days. Accepted values: 7d, 30d, 90d, all.
+ytm-stats summary --since 2026-12-01
 ```
 
-`--auth` is a global option and must come **before** the subcommand. It defaults to `./browser.json`.
+On macOS, `launchd` can run `ytm-stats sync --quiet` in the background.
+
+```bash
+ytm-stats schedule install --interval 10
+ytm-stats schedule status
+ytm-stats schedule uninstall
+```
+
+### Global options and live mode
+
+`--auth` reads the `YTM_STATS_AUTH` environment variable and defaults to `./browser.json`. `--db` reads the `YTM_STATS_DB` environment variable and defaults to `~/.local/share/ytm-stats/history.db`. Pass both options before the subcommand.
+
+```bash
+ytm-stats --auth ~/secrets/browser.json --db ~/data/ytm.db sync
+ytm-stats summary --live            # Query YouTube Music directly and skip the local database.
+```
 
 ### Data caveats
 
-- Stats cover only what one `get_history()` call returns: the latest ~200 history entries, labelled with buckets like *Today*, *Last week*, or *December 2026*. There are no exact timestamps.
-- YouTube Music keeps **one history entry per track** (its latest play). A live check with ytmusicapi 1.12.5 returned 200 entries and 200 unique tracks. So:
-  - `top-artists` counts how many distinct recent tracks each artist has.
-  - `top-songs` counts are usually all `1`, which leaves the list in most-recent-first order.
-- A track with several artists counts toward each of them in `top-artists`.
+- **Forward-only tracking.** The first `ytm-stats sync` saves a baseline snapshot without inserting fake timestamps for older history. Play counts accumulate from that run onward.
+- **Polling blind spots.** Back-to-back loops of the same track and multiple replays inside one sync interval collapse into a single entry in YouTube Music history. Because `feedbackToken` rotates on every fetch, it cannot detect consecutive replays.
+- **Quick skips.** YouTube Music adds tracks to history shortly after playback starts without duration data, so skips cannot be filtered.
+- **Live mode (`--live`).** YouTube Music returns about 200 unique tracks with coarse bucket labels such as `Today` and `Last week`, so `top-songs` counts are usually all 1. Use the local database for `--period` and `--since`.
+- **Multi-artist tracks.** A track with several credited artists counts toward each artist in `top-artists`.
 
 ## Tests
 
 ```bash
+source .venv/bin/activate
 pytest
 ```
