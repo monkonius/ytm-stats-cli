@@ -16,18 +16,18 @@ pip install -e ".[dev]"
 
 `ytm-stats-cli` uses [ytmusicapi browser authentication](https://ytmusicapi.readthedocs.io/en/stable/setup/browser.html).
 
-1. Open https://music.youtube.com in a signed-in Private or Incognito window and open DevTools Network tab.
+1. Open https://music.youtube.com in a signed-in private or incognito window and open the DevTools Network tab.
 2. Filter for `/browse` and click around until a POST request to `browse` appears.
 3. Copy its request headers. In Firefox, select Copy Request Headers. In Chrome, select the raw request headers text.
 4. Run `ytmusicapi browser`, paste the headers, and press `Ctrl-D`.
 
-This writes `browser.json` to the current directory. The file contains your session cookies, and `.gitignore` excludes it from Git. Keep it private. Copying headers from a fresh Incognito window and closing that window without signing out helps the session last longer. If `ytm-stats` reports expired headers, repeat these steps and run `ytm-stats sync` once to clear the error.
+This writes `browser.json` to the current directory. The file contains your session cookies, and `.gitignore` excludes it from Git. Keep it private. Copying headers from a fresh incognito window and closing that window without signing out helps the session last longer. If `ytm-stats` reports expired headers, repeat these steps and run `ytm-stats sync` once to clear the error.
 
 ## Usage
 
 ### Local play tracking
 
-YouTube Music returns one history entry per unique track. `ytm-stats sync` snapshots your history to a local SQLite database at `~/.local/share/ytm-stats/history.db` and logs newly played tracks over time. `top-artists`, `top-songs`, `recent`, and `summary` automatically sync first when the last sync is at least 60 seconds old, and fall back to saved local data with a warning when offline or when headers expire. `ytm-stats status` stays read-only so you can verify scheduled background runs.
+YouTube Music returns one history entry per unique track. `ytm-stats sync` snapshots your history to a local SQLite database at `~/.local/share/ytm-stats/history.db` and logs newly played tracks over time. `top-artists`, `top-songs`, `recent`, and `summary` sync first when the last sync is at least 60 seconds old. When offline or when headers expire, they print a warning and show saved local data. `ytm-stats status` stays read-only so you can verify scheduled background runs.
 
 ```bash
 source .venv/bin/activate
@@ -71,11 +71,11 @@ ytm-stats summary --live            # Query YouTube Music directly and skip the 
 
 ### Data caveats
 
-- **Forward-only tracking.** The first `ytm-stats sync` saves a baseline snapshot without inserting fake timestamps for older history. Play counts accumulate from that run onward.
-- **Polling blind spots.** Back-to-back loops of the same track and multiple replays inside one sync interval collapse into a single entry in YouTube Music history. Because `feedbackToken` rotates on every fetch, it cannot detect consecutive replays.
-- **Quick skips.** YouTube Music adds tracks to history shortly after playback starts without duration data, so skips cannot be filtered.
-- **Live mode (`--live`).** YouTube Music returns about 200 unique tracks with coarse bucket labels such as `Today` and `Last week`, so `top-songs` counts are usually all 1. Use the local database for `--period` and `--since`.
-- **Multi-artist tracks.** A track with several credited artists counts toward each artist in `top-artists`.
+- **Tracking starts on the first sync.** The first `ytm-stats sync` saves a baseline snapshot without inserting fake timestamps for older history. Play counts accumulate from that run onward.
+- **Consecutive loops and same-window replays collapse to one play.** Back-to-back loops of the same track and multiple replays inside one sync interval appear once in YouTube Music history. Because `feedbackToken` rotates on every fetch, the tool cannot detect consecutive replays.
+- **Quick skips count as plays.** YouTube Music adds tracks to history shortly after playback starts without duration data, so skips cannot be filtered.
+- **Live mode has no play counts.** Passing `--live` fetches about 200 unique tracks with coarse bucket labels such as `Today` and `Last week`, so `top-songs` counts are usually 1. Use the local database for `--period` and `--since`.
+- **Every credited artist gets a play.** A track with several credited artists counts toward each artist in `top-artists`.
 
 ## Tests
 

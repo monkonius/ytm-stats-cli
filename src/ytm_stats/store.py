@@ -119,7 +119,7 @@ class PlayStore:
     ) -> int:
         rows = [
             (
-                entry.get("videoId"),
+                entry.get("videoId") or None,
                 title_of(entry),
                 json.dumps(artist_names(entry)),
                 (entry.get("album") or {}).get("name"),

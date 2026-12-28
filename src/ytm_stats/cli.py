@@ -44,10 +44,14 @@ console = Console()
 err_console = Console(stderr=True)
 
 _PERIOD_DAYS = {"7d": 7, "30d": 30, "90d": 90}
+_ANCHOR_LOST_MSG = (
+    "History overlap was lost because more than 200 tracks were played or history was cleared. "
+    "Reset the snapshot without logging plays."
+)
 
 Limit = Annotated[int, typer.Option("--limit", "-n", min=1, help="Number of rows to show.")]
 Period = Annotated[str, typer.Option("--period", "-p", help="Time window: 7d, 30d, 90d, or all.")]
-Since = Annotated[str | None, typer.Option("--since", help="Only include plays on/after YYYY-MM-DD.")]
+Since = Annotated[str | None, typer.Option("--since", help="Only include plays on or after YYYY-MM-DD.")]
 Live = Annotated[bool, typer.Option("--live", help="Query YouTube Music live instead of the local database.")]
 NoSync = Annotated[bool, typer.Option("--no-sync", help="Read the local database without syncing first.")]
 
@@ -135,9 +139,10 @@ def _load_entries(ctx: typer.Context, period: str, since: str | None, live: bool
     cutoff = _resolve_since(period, since)
     store = PlayStore(cfg.db)
     state = store.get_sync_state()
-    had_baseline = state is not None and bool(state.synced_at)
+    synced_at = state.synced_at if state is not None else ""
+    had_baseline = bool(synced_at)
 
-    if not no_sync and (state is None or not state.synced_at or is_sync_stale(state.synced_at)):
+    if not no_sync and (not had_baseline or is_sync_stale(synced_at)):
         try:
             result = sync_once(cfg.auth, cfg.db)
         except AuthError as exc:
@@ -156,12 +161,7 @@ def _load_entries(ctx: typer.Context, period: str, since: str | None, live: bool
                 )
                 raise typer.Exit()
             if result.anchor_lost:
-                err_console.print(
-                    display.warning_panel(
-                        "History overlap was lost because more than 200 tracks were played or history was cleared. "
-                        "Reset the snapshot without logging plays."
-                    )
-                )
+                err_console.print(display.warning_panel(_ANCHOR_LOST_MSG))
         state = store.get_sync_state()
 
     if state is None or not state.synced_at:
@@ -185,7 +185,7 @@ def _load_entries(ctx: typer.Context, period: str, since: str | None, live: bool
             console.print("[yellow]No plays recorded in the selected time window.[/yellow]")
         else:
             console.print(
-                "[yellow]Baseline saved, no new plays recorded yet.[/yellow] "
+                "[yellow]Baseline saved. No new plays recorded yet.[/yellow] "
                 "Keep listening and run [bold]ytm-stats sync[/bold] again."
             )
         raise typer.Exit()
@@ -210,12 +210,7 @@ def sync_cmd(
 
     if quiet:
         if result.anchor_lost:
-            err_console.print(
-                display.warning_panel(
-                    "History overlap was lost because more than 200 tracks were played or history was cleared. "
-                    "Reset the snapshot without logging plays."
-                )
-            )
+            err_console.print(display.warning_panel(_ANCHOR_LOST_MSG))
         return
 
     if result.seeded:
