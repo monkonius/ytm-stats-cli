@@ -80,6 +80,49 @@ def test_deep_jitter_does_not_trigger_false_positives():
     assert result.new_entries == []
 
 
+def test_in_order_album_replay_is_recorded():
+    previous = [entry(f"t{i}") for i in range(30)]
+    replayed = [previous[24], previous[25], previous[26]]
+    current = replayed + previous[:24] + previous[27:]
+    result = diff_history(keys_of(previous), current)
+    assert result.anchor_lost is False
+    assert [e["videoId"] for e in result.new_entries] == ["t26", "t25", "t24"]
+
+
+def test_long_in_order_playlist_replay_is_recorded():
+    previous = [entry(f"t{i}") for i in range(30)]
+    replayed = previous[10:20]
+    current = replayed + previous[:10] + previous[20:]
+    result = diff_history(keys_of(previous), current)
+    assert result.anchor_lost is False
+    assert [e["videoId"] for e in result.new_entries] == [f"t{i}" for i in range(19, 9, -1)]
+
+
+def test_replay_after_head_promoted_above_head():
+    previous = [entry(f"t{i}") for i in range(6)]
+    current = [previous[1], previous[2], previous[3], previous[0], previous[4], previous[5]]
+    result = diff_history(keys_of(previous), current)
+    assert result.anchor_lost is False
+    assert [e["videoId"] for e in result.new_entries] == ["t3", "t2", "t1"]
+
+
+def test_album_replay_followed_by_head_replay():
+    previous = [entry(f"t{i}") for i in range(20)]
+    replayed = [previous[0], previous[10], previous[11], previous[12]]
+    current = replayed + previous[1:10] + previous[13:]
+    result = diff_history(keys_of(previous), current)
+    assert result.anchor_lost is False
+    assert [e["videoId"] for e in result.new_entries] == ["t12", "t11", "t10", "t0"]
+
+
+def test_small_history_album_replay_with_short_tail():
+    previous = [entry(f"t{i}") for i in range(5)]
+    current = [previous[2], previous[3], previous[4], previous[0], previous[1]]
+    result = diff_history(keys_of(previous), current)
+    assert result.anchor_lost is False
+    assert [e["videoId"] for e in result.new_entries] == ["t4", "t3", "t2"]
+
+
 def test_zero_overlap_sets_anchor_lost_and_inserts_nothing():
     previous = [entry("a"), entry("b"), entry("c"), entry("d")]
     current = [entry("w"), entry("x"), entry("y"), entry("z")]

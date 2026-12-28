@@ -68,6 +68,16 @@ def diff_history(
     n_prev = len(previous_keys)
     n_curr = len(current_keys)
 
+    # Track the smallest previous index below each position so replayed tracks
+    # cannot match as the unmoved tail.
+    suffix_min: list[int | None] = [None] * n_curr
+    running_min: int | None = None
+    for i in range(n_curr - 1, -1, -1):
+        pos = mapped[i]
+        if pos is not None and (running_min is None or pos < running_min):
+            running_min = pos
+        suffix_min[i] = running_min
+
     for k in range(n_curr):
         remaining = n_curr - k
         required = min(anchor_size, n_prev, remaining)
@@ -76,10 +86,18 @@ def diff_history(
             head_pos = mapped[k]
             if head_pos is None or head_pos >= anchor_size:
                 continue
-        window = [pos for pos in mapped[k : k + required] if pos is not None]
-        if len(window) != required:
-            continue
-        if all(window[i] < window[i + 1] for i in range(required - 1)):
+        valid = True
+        for idx in range(k, k + required):
+            pos = mapped[idx]
+            if pos is None:
+                valid = False
+                break
+            if idx + 1 < n_curr:
+                min_after = suffix_min[idx + 1]
+                if min_after is not None and pos >= min_after:
+                    valid = False
+                    break
+        if valid:
             # Store oldest to newest so row ids follow chronological order.
             return DiffResult(
                 new_entries=list(reversed(current_history[:k])),
