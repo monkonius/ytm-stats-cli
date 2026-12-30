@@ -129,3 +129,28 @@ def schedule_status(plist_path: Path = PLIST_PATH) -> ScheduleInfo:
         interval_minutes=interval_minutes,
         log_path=log_path,
     )
+
+
+def notify_auth_expired(message: str, title: str = "ytm-stats") -> bool:
+    if sys.platform != "darwin":
+        return False
+    try:
+        result = subprocess.run(
+            [
+                "osascript",
+                "-e",
+                "on run argv",
+                "-e",
+                "display notification (item 1 of argv) with title (item 2 of argv)",
+                "-e",
+                "end run",
+                "--",
+                message,
+                title,
+            ],
+            check=False,
+            capture_output=True,
+        )
+    except OSError:
+        return False
+    return result.returncode == 0

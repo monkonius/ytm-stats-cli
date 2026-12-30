@@ -124,3 +124,73 @@ def test_status_is_read_only_on_stale_db(tmp_path, monkeypatch):
     result = runner.invoke(cli.app, ["--db", str(db_path), "status"])
     assert result.exit_code == 0
     assert calls == []
+
+
+def test_sync_quiet_notifies_once_per_auth_expiry_and_resets(tmp_path, monkeypatch):
+    db_path = tmp_path / "history.db"
+    store = _seed_store(db_path, datetime.now(UTC).isoformat())
+    notifications = []
+    monkeypatch.setattr(cli.schedule, "notify_auth_expired", lambda msg: notifications.append(msg) or True)
+
+    def expired(auth, db):
+        store.record_sync_error("Headers expired", datetime.now(UTC).isoformat())
+        raise AuthError("Headers expired")
+
+    monkeypatch.setattr(cli, "sync_once", expired)
+
+    first = runner.invoke(cli.app, ["--db", str(db_path), "sync", "--quiet"])
+    assert first.exit_code == 1
+    assert "Headers expired" in first.output
+    assert len(notifications) == 1
+
+    second = runner.invoke(cli.app, ["--db", str(db_path), "sync", "--quiet"])
+    assert second.exit_code == 1
+    assert second.output == ""
+    assert len(notifications) == 1
+
+    def healthy(auth, db):
+        store.save_sync_result([], ["vid:v1"], datetime.now(UTC).isoformat())
+        return SyncSummary(0, False, False, 1, datetime.now(UTC).isoformat())
+
+    monkeypatch.setattr(cli, "sync_once", healthy)
+    recovered = runner.invoke(cli.app, ["--db", str(db_path), "sync", "--quiet"])
+    assert recovered.exit_code == 0
+
+    monkeypatch.setattr(cli, "sync_once", expired)
+    third = runner.invoke(cli.app, ["--db", str(db_path), "sync", "--quiet"])
+    assert third.exit_code == 1
+    assert "Headers expired" in third.output
+    assert len(notifications) == 2
+
+
+def test_sync_interactive_auth_error_does_not_notify(tmp_path, monkeypatch):
+    db_path = tmp_path / "history.db"
+    _seed_store(db_path, datetime.now(UTC).isoformat())
+    notifications = []
+    monkeypatch.setattr(cli.schedule, "notify_auth_expired", lambda msg: notifications.append(msg) or True)
+
+    def expired(auth, db):
+        raise AuthError("Headers expired")
+
+    monkeypatch.setattr(cli, "sync_once", expired)
+
+    result = runner.invoke(cli.app, ["--db", str(db_path), "sync"])
+    assert result.exit_code == 1
+    assert "Headers expired" in result.output
+    assert notifications == []
+
+
+def test_sync_quiet_client_error_does_not_notify(tmp_path, monkeypatch):
+    db_path = tmp_path / "history.db"
+    _seed_store(db_path, datetime.now(UTC).isoformat())
+    notifications = []
+    monkeypatch.setattr(cli.schedule, "notify_auth_expired", lambda msg: notifications.append(msg) or True)
+
+    def offline(auth, db):
+        raise ClientError("Network down")
+
+    monkeypatch.setattr(cli, "sync_once", offline)
+
+    result = runner.invoke(cli.app, ["--db", str(db_path), "sync", "--quiet"])
+    assert result.exit_code == 1
+    assert notifications == []

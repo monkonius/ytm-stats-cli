@@ -30,7 +30,8 @@ CREATE TABLE IF NOT EXISTS sync_state (
     snapshot_json TEXT NOT NULL,
     synced_at TEXT NOT NULL,
     last_error TEXT,
-    last_error_at TEXT
+    last_error_at TEXT,
+    auth_notified_at TEXT
 );
 """
 
@@ -41,6 +42,7 @@ class SyncState:
     synced_at: str
     last_error: str | None
     last_error_at: str | None
+    auth_notified_at: str | None = None
 
 
 @dataclass(frozen=True)
@@ -93,14 +95,15 @@ class PlayStore:
     def initialize(self) -> None:
         with self._connection() as conn:
             conn.executescript(_SCHEMA)
+            cols = {row["name"] for row in conn.execute("PRAGMA table_info(sync_state)").fetchall()}
+            if "auth_notified_at" not in cols:
+                conn.execute("ALTER TABLE sync_state ADD COLUMN auth_notified_at TEXT")
 
     def get_sync_state(self) -> SyncState | None:
         if not self.db_path.exists():
             return None
         with self._connection() as conn:
-            row = conn.execute(
-                "SELECT snapshot_json, synced_at, last_error, last_error_at FROM sync_state WHERE id = 1"
-            ).fetchone()
+            row = conn.execute("SELECT * FROM sync_state WHERE id = 1").fetchone()
         if row is None:
             return None
         return SyncState(
@@ -108,6 +111,7 @@ class PlayStore:
             synced_at=row["synced_at"],
             last_error=row["last_error"],
             last_error_at=row["last_error_at"],
+            auth_notified_at=row["auth_notified_at"] if "auth_notified_at" in row.keys() else None,
         )
 
     def save_sync_result(
@@ -140,17 +144,22 @@ class PlayStore:
                 )
             conn.execute(
                 """
-                INSERT INTO sync_state (id, snapshot_json, synced_at, last_error, last_error_at)
-                VALUES (1, ?, ?, NULL, NULL)
+                INSERT INTO sync_state (id, snapshot_json, synced_at, last_error, last_error_at, auth_notified_at)
+                VALUES (1, ?, ?, NULL, NULL, NULL)
                 ON CONFLICT(id) DO UPDATE SET
                     snapshot_json = excluded.snapshot_json,
                     synced_at = excluded.synced_at,
                     last_error = NULL,
-                    last_error_at = NULL
+                    last_error_at = NULL,
+                    auth_notified_at = NULL
                 """,
                 (json.dumps(snapshot), synced_at),
             )
         return len(rows)
+
+    def mark_auth_notified(self, notified_at: str) -> None:
+        with self._connection() as conn:
+            conn.execute("UPDATE sync_state SET auth_notified_at = ? WHERE id = 1", (notified_at,))
 
     def record_sync_error(self, error: str, error_at: str) -> None:
         with self._connection() as conn:

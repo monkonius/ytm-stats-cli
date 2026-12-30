@@ -48,6 +48,7 @@ _ANCHOR_LOST_MSG = (
     "History overlap was lost because more than 200 tracks were played or history was cleared. "
     "Reset the snapshot without logging plays."
 )
+_AUTH_EXPIRED_NOTIFICATION = "YouTube Music session expired. Refresh browser.json and run ytm-stats sync."
 
 Limit = Annotated[int, typer.Option("--limit", "-n", min=1, help="Number of rows to show.")]
 Period = Annotated[str, typer.Option("--period", "-p", help="Time window: 7d, 30d, 90d, or all.")]
@@ -202,6 +203,14 @@ def sync_cmd(
     try:
         result = sync_once(cfg.auth, cfg.db)
     except AuthError as exc:
+        if quiet:
+            store = PlayStore(cfg.db)
+            state = store.get_sync_state()
+            if state is None or not state.auth_notified_at:
+                err_console.print(display.error_panel(str(exc), AUTH_HINT))
+                schedule.notify_auth_expired(_AUTH_EXPIRED_NOTIFICATION)
+                store.mark_auth_notified(datetime.now(UTC).isoformat())
+            raise typer.Exit(code=1) from None
         err_console.print(display.error_panel(str(exc), AUTH_HINT))
         raise typer.Exit(code=1) from None
     except ClientError as exc:

@@ -40,7 +40,7 @@ ytm-stats summary -p 30d            # Last 30 days. Accepted values: 7d, 30d, 90
 ytm-stats summary --since 2026-12-01
 ```
 
-On macOS, `launchd` can run `ytm-stats sync --quiet` in the background.
+On macOS, `launchd` can run `ytm-stats sync --quiet` in the background. If `browser.json` expires during a scheduled sync, `ytm-stats` sends one macOS notification and stays quiet until a sync succeeds.
 
 ```bash
 ytm-stats schedule install --interval 10

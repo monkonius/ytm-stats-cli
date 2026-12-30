@@ -1,11 +1,13 @@
 from datetime import UTC, datetime
+import sqlite3
+import subprocess
 
 import pytest
 import typer
 
 from ytm_stats import analytics
 from ytm_stats.cli import _resolve_since
-from ytm_stats.schedule import LAUNCHD_LABEL, build_plist
+from ytm_stats.schedule import LAUNCHD_LABEL, build_plist, notify_auth_expired
 from ytm_stats.store import PlayStore
 
 
@@ -95,6 +97,62 @@ def test_resolve_since_uses_local_midnight():
     assert resolved is not None
     expected = datetime(2026, 12, 1, tzinfo=datetime.now().astimezone().tzinfo).astimezone(UTC)
     assert resolved == expected
+
+
+def test_store_migrates_legacy_sync_state_and_tracks_auth_notification(tmp_path):
+    db_path = tmp_path / "legacy.db"
+    with sqlite3.connect(db_path) as conn:
+        conn.execute(
+            """
+            CREATE TABLE sync_state (
+                id INTEGER PRIMARY KEY CHECK (id = 1),
+                snapshot_json TEXT NOT NULL,
+                synced_at TEXT NOT NULL,
+                last_error TEXT,
+                last_error_at TEXT
+            )
+            """
+        )
+        conn.execute(
+            "INSERT INTO sync_state (id, snapshot_json, synced_at, last_error, last_error_at) VALUES (1, '[]', '', NULL, NULL)"
+        )
+    conn.close()
+
+    store = PlayStore(db_path)
+    legacy_state = store.get_sync_state()
+    assert legacy_state is not None
+    assert legacy_state.auth_notified_at is None
+
+    store.initialize()
+    ts = datetime(2026, 12, 30, 7, 0, tzinfo=UTC).isoformat()
+    store.mark_auth_notified(ts)
+    notified = store.get_sync_state()
+    assert notified is not None
+    assert notified.auth_notified_at == ts
+
+    store.save_sync_result([], ["vid:a1"], ts)
+    cleared = store.get_sync_state()
+    assert cleared is not None
+    assert cleared.auth_notified_at is None
+
+
+def test_notify_auth_expired_invokes_osascript_on_macos(monkeypatch):
+    calls = []
+
+    def fake_run(cmd, **kwargs):
+        calls.append(cmd)
+        return subprocess.CompletedProcess(cmd, 0)
+
+    monkeypatch.setattr("ytm_stats.schedule.sys.platform", "darwin")
+    monkeypatch.setattr("ytm_stats.schedule.subprocess.run", fake_run)
+    assert notify_auth_expired("Session expired") is True
+    assert len(calls) == 1
+    assert calls[0][0] == "osascript"
+    assert calls[0][-2:] == ["Session expired", "ytm-stats"]
+
+    monkeypatch.setattr("ytm_stats.schedule.sys.platform", "linux")
+    assert notify_auth_expired("Session expired") is False
+    assert len(calls) == 1
 
 
 def test_build_plist_structure(tmp_path):
