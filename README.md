@@ -38,7 +38,7 @@ ytm-stats top-songs --limit 20      # Top 20 tracks with play counts.
 ytm-stats top-albums                # Top 10 albums from the local database.
 ytm-stats recent -n 15              # Last 15 logged plays, oldest to newest.
 ytm-stats summary -p 30d            # Last 30 days. Accepted values: 7d, 30d, 90d, all.
-ytm-stats summary --since 2026-12-01
+ytm-stats summary --since 2026-12-01 --until 2026-12-31
 ```
 
 On macOS, `launchd` can run `ytm-stats sync --quiet` in the background. If `browser.json` expires during a scheduled sync, `ytm-stats` sends one macOS notification and stays quiet until a sync succeeds.
@@ -65,6 +65,7 @@ ytm-stats summary --live            # Query YouTube Music directly and skip the 
 | `-n`, `--limit INT` | `top-artists`, `top-songs`, `top-albums`, `recent`, `summary` | `10` (`15` for `recent`, `5` for `summary`) | Number of rows to show. Minimum is 1. |
 | `-p`, `--period TEXT` | `top-artists`, `top-songs`, `top-albums`, `recent`, `summary` | `all` | Rolling time window: `7d`, `30d`, `90d`, or `all`. |
 | `--since YYYY-MM-DD` | `top-artists`, `top-songs`, `top-albums`, `recent`, `summary` | None | Plays on or after local midnight on this date. Cannot combine with `--period` or `--live`. |
+| `--until YYYY-MM-DD` | `top-artists`, `top-songs`, `top-albums`, `recent`, `summary` | None | Plays on or before the end of this local date. Cannot combine with `--period` or `--live`. |
 | `--live` | `top-artists`, `top-songs`, `top-albums`, `recent`, `summary` | Off | Query YouTube Music directly and skip the local database. |
 | `--no-sync` | `top-artists`, `top-songs`, `top-albums`, `recent`, `summary` | Off | Read the local database without syncing first. |
 | `-q`, `--quiet` | `sync` | Off | Suppress output on a successful sync. |
@@ -75,7 +76,7 @@ ytm-stats summary --live            # Query YouTube Music directly and skip the 
 - **Tracking starts on the first sync.** The first `ytm-stats sync` saves a baseline snapshot without inserting fake timestamps for older history. Play counts accumulate from that run onward.
 - **Consecutive loops and same-window replays collapse to one play.** Back-to-back loops of the same track and multiple replays inside one sync interval appear once in YouTube Music history. Because `feedbackToken` rotates on every fetch, the tool cannot detect consecutive replays.
 - **Quick skips count as plays.** YouTube Music adds tracks to history shortly after playback starts without duration data, so skips cannot be filtered.
-- **Live mode has no play counts.** Passing `--live` fetches about 200 unique tracks with coarse bucket labels such as `Today` and `Last week`, so `top-songs` counts are usually 1. Use the local database for `--period` and `--since`.
+- **Live mode has no play counts.** Passing `--live` fetches about 200 unique tracks with coarse bucket labels such as `Today` and `Last week`, so `top-songs` counts are usually 1. Use the local database for `--period`, `--since`, and `--until`.
 - **Listening time is an estimate.** Total listening time sums full track durations from YouTube Music metadata and does not subtract partial skips.
 - **Every credited artist gets a play.** A track with several credited artists counts toward each artist in `top-artists`.
 

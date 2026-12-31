@@ -250,3 +250,42 @@ def test_status_shows_estimated_listening_time(tmp_path):
     assert result.exit_code == 0
     assert "Listening time" in result.output
     assert "3m estimated" in result.output
+
+
+def test_until_and_since_closed_range_filters_plays(tmp_path):
+    db_path = tmp_path / "history.db"
+    local_tz = datetime.now().astimezone().tzinfo
+    store = PlayStore(db_path)
+    store.initialize()
+
+    d1 = datetime(2026, 12, 10, 12, 0, tzinfo=local_tz).astimezone(UTC).isoformat()
+    d2 = datetime(2026, 12, 15, 23, 59, tzinfo=local_tz).astimezone(UTC).isoformat()
+    d3 = datetime(2026, 12, 16, 0, 0, tzinfo=local_tz).astimezone(UTC).isoformat()
+    store.save_sync_result(
+        [{"videoId": "v1", "title": "Early", "artists": [{"name": "A"}], "album": None, "duration": "2:00"}],
+        ["vid:v1"],
+        d1,
+    )
+    store.save_sync_result(
+        [{"videoId": "v2", "title": "EndOfDay", "artists": [{"name": "B"}], "album": None, "duration": "2:00"}],
+        ["vid:v2", "vid:v1"],
+        d2,
+    )
+    store.save_sync_result(
+        [{"videoId": "v3", "title": "NextDay", "artists": [{"name": "C"}], "album": None, "duration": "2:00"}],
+        ["vid:v3", "vid:v2", "vid:v1"],
+        d3,
+    )
+
+    result = runner.invoke(
+        cli.app,
+        ["--db", str(db_path), "top-songs", "--no-sync", "--since", "2026-12-11", "--until", "2026-12-15"],
+    )
+    assert result.exit_code == 0
+    assert "EndOfDay" in result.output
+    assert "Early" not in result.output
+    assert "NextDay" not in result.output
+
+    live_err = runner.invoke(cli.app, ["--db", str(db_path), "top-songs", "--live", "--until", "2026-12-15"])
+    assert live_err.exit_code == 1
+    assert "--until" in live_err.output

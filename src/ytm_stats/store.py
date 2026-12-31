@@ -70,11 +70,12 @@ def sync_lock(db_path: Path) -> Iterator[None]:
             fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
 
 
+def _to_utc(dt: datetime) -> datetime:
+    return dt.astimezone(UTC) if dt.tzinfo is not None else dt.replace(tzinfo=UTC)
+
+
 def format_local_timestamp(iso_ts: str) -> str:
-    dt = datetime.fromisoformat(iso_ts)
-    if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=UTC)
-    return dt.astimezone().strftime("%Y-%m-%d %H:%M")
+    return _to_utc(datetime.fromisoformat(iso_ts)).astimezone().strftime("%Y-%m-%d %H:%M")
 
 
 class PlayStore:
@@ -177,15 +178,24 @@ class PlayStore:
                     (error, error_at),
                 )
 
-    def load_entries(self, since: datetime | None = None) -> list[dict[str, Any]]:
+    def load_entries(
+        self,
+        since: datetime | None = None,
+        before: datetime | None = None,
+    ) -> list[dict[str, Any]]:
         if not self.db_path.exists():
             return []
-        query = "SELECT video_id, title, artists_json, album, duration, played_at FROM plays"
-        params: tuple[str, ...] = ()
+        clauses: list[str] = []
+        params: list[str] = []
         if since is not None:
-            since_utc = since.astimezone(UTC) if since.tzinfo is not None else since.replace(tzinfo=UTC)
-            query += " WHERE played_at >= ?"
-            params = (since_utc.isoformat(),)
+            clauses.append("played_at >= ?")
+            params.append(_to_utc(since).isoformat())
+        if before is not None:
+            clauses.append("played_at < ?")
+            params.append(_to_utc(before).isoformat())
+        query = "SELECT video_id, title, artists_json, album, duration, played_at FROM plays"
+        if clauses:
+            query += " WHERE " + " AND ".join(clauses)
         query += " ORDER BY played_at DESC, id DESC"
         with self._connection() as conn:
             rows = conn.execute(query, params).fetchall()

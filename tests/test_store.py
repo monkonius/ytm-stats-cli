@@ -6,7 +6,7 @@ import pytest
 import typer
 
 from ytm_stats import analytics
-from ytm_stats.cli import _resolve_since
+from ytm_stats.cli import _resolve_window
 from ytm_stats.schedule import LAUNCHD_LABEL, build_plist, notify_auth_expired
 from ytm_stats.store import PlayStore
 
@@ -87,17 +87,44 @@ def test_store_uses_wal_mode(tmp_path):
     assert mode.lower() == "wal"
 
 
-def test_resolve_since_rejects_conflicting_period_and_since():
+def test_store_before_filter_and_closed_range(tmp_path):
+    db_path = tmp_path / "history.db"
+    store = PlayStore(db_path)
+    store.initialize()
+
+    t1 = datetime(2026, 12, 10, 0, 0, tzinfo=UTC)
+    t2 = datetime(2026, 12, 15, 12, 0, tzinfo=UTC)
+    t3 = datetime(2026, 12, 20, 0, 0, tzinfo=UTC)
+    store.save_sync_result([entry("a1", "Boundary Start", ["A"])], ["vid:a1"], t1.isoformat())
+    store.save_sync_result([entry("b1", "Inside", ["B"])], ["vid:b1", "vid:a1"], t2.isoformat())
+    store.save_sync_result([entry("c1", "Boundary End", ["C"])], ["vid:c1", "vid:b1", "vid:a1"], t3.isoformat())
+
+    bounded = store.load_entries(since=t1, before=t3)
+    assert [e["title"] for e in bounded] == ["Inside", "Boundary Start"]
+
+
+def test_resolve_window_rejects_invalid_combinations():
     with pytest.raises(typer.Exit) as exc:
-        _resolve_since("7d", "2026-12-01")
+        _resolve_window("7d", "2026-12-01", None)
+    assert exc.value.exit_code == 1
+
+    with pytest.raises(typer.Exit) as exc:
+        _resolve_window("7d", None, "2026-12-31")
+    assert exc.value.exit_code == 1
+
+    with pytest.raises(typer.Exit) as exc:
+        _resolve_window("all", "2026-12-31", "2026-12-01")
+    assert exc.value.exit_code == 1
+
+    with pytest.raises(typer.Exit) as exc:
+        _resolve_window("all", None, "not-a-date")
     assert exc.value.exit_code == 1
 
 
-def test_resolve_since_uses_local_midnight():
-    resolved = _resolve_since("all", "2026-12-01")
-    assert resolved is not None
-    expected = datetime(2026, 12, 1, tzinfo=datetime.now().astimezone().tzinfo).astimezone(UTC)
-    assert resolved == expected
+def test_resolve_window_uses_local_midnights():
+    since_utc, before_utc = _resolve_window("all", "2026-12-01", "2026-12-31")
+    assert since_utc == datetime(2026, 12, 1).astimezone().astimezone(UTC)
+    assert before_utc == datetime(2027, 1, 1).astimezone().astimezone(UTC)
 
 
 def test_store_migrates_legacy_sync_state_and_tracks_auth_notification(tmp_path):
