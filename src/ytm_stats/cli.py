@@ -1,5 +1,6 @@
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import UTC, date, datetime, timedelta
+import json
 from pathlib import Path
 from typing import Annotated
 
@@ -22,6 +23,7 @@ app = typer.Typer(
         "  --until YYYY-MM-DD  Plays on or before a local date\n"
         "  --live              Query YouTube Music directly, skip local database\n"
         "  --no-sync           Read the local database without syncing first\n"
+        "  --json              Output results as JSON (also available on status)\n"
         "\n"
         "\b\n"
         "Other command options:\n"
@@ -57,6 +59,7 @@ Since = Annotated[str | None, typer.Option("--since", help="Only include plays o
 Until = Annotated[str | None, typer.Option("--until", help="Only include plays on or before YYYY-MM-DD.")]
 Live = Annotated[bool, typer.Option("--live", help="Query YouTube Music live instead of the local database.")]
 NoSync = Annotated[bool, typer.Option("--no-sync", help="Read the local database without syncing first.")]
+JsonOutput = Annotated[bool, typer.Option("--json", help="Output results as JSON.")]
 
 
 @dataclass(frozen=True)
@@ -82,6 +85,10 @@ def main(
 
 def _config(ctx: typer.Context) -> AppConfig:
     return ctx.obj
+
+
+def _emit_json(payload: object) -> None:
+    print(json.dumps(payload, indent=2, ensure_ascii=False))
 
 
 def _parse_local_date(value: str, flag: str) -> date:
@@ -122,7 +129,7 @@ def _resolve_window(period: str, since: str | None, until: str | None) -> tuple[
     return datetime.now(UTC) - timedelta(days=days), None
 
 
-def _load_live_history(cfg: AppConfig) -> History:
+def _load_live_history(cfg: AppConfig, json_output: bool = False) -> History:
     try:
         history = fetch_history(load_client(cfg.auth))
     except AuthError as exc:
@@ -132,6 +139,8 @@ def _load_live_history(cfg: AppConfig) -> History:
         err_console.print(display.error_panel(str(exc)))
         raise typer.Exit(code=1) from None
     if not history:
+        if json_output:
+            return []
         console.print("[yellow]No listening history found.[/yellow]")
         raise typer.Exit()
     return history
@@ -144,6 +153,7 @@ def _load_entries(
     until: str | None,
     live: bool,
     no_sync: bool,
+    json_output: bool = False,
 ) -> History:
     cfg = _config(ctx)
     if live:
@@ -157,7 +167,7 @@ def _load_entries(
                 )
             )
             raise typer.Exit(code=1)
-        return _load_live_history(cfg)
+        return _load_live_history(cfg, json_output=json_output)
 
     since_utc, before_utc = _resolve_window(period, since, until)
     store = PlayStore(cfg.db)
@@ -178,20 +188,28 @@ def _load_entries(
                 raise typer.Exit(code=1) from None
         else:
             if result.seeded:
-                console.print(
-                    f"[green]Initialized baseline snapshot[/green] with {result.total_history} tracks. "
+                msg = (
+                    f"Initialized baseline snapshot with {result.total_history} tracks. "
                     "Keep listening and run again to see play counts."
                 )
+                if json_output:
+                    err_console.print(f"[yellow]{msg}[/yellow]")
+                    return []
+                console.print(f"[green]{msg}[/green]")
                 raise typer.Exit()
             if result.anchor_lost:
                 err_console.print(display.warning_panel(_ANCHOR_LOST_MSG))
         state = store.get_sync_state()
 
     if state is None or not state.synced_at:
-        console.print(
-            "[yellow]Local history database has not been initialized yet.[/yellow] "
-            "Run [bold]ytm-stats sync[/bold] first, omit [bold]--no-sync[/bold], or pass [bold]--live[/bold]."
+        msg = (
+            "Local history database has not been initialized yet. "
+            "Run ytm-stats sync first, omit --no-sync, or pass --live."
         )
+        if json_output:
+            err_console.print(f"[yellow]{msg}[/yellow]")
+            return []
+        console.print(f"[yellow]{msg}[/yellow]")
         raise typer.Exit()
 
     if state.last_error:
@@ -204,6 +222,8 @@ def _load_entries(
 
     entries = store.load_entries(since=since_utc, before=before_utc)
     if not entries:
+        if json_output:
+            return []
         if since_utc is not None or before_utc is not None:
             console.print("[yellow]No plays recorded in the selected time window.[/yellow]")
         else:
@@ -260,10 +280,29 @@ def sync_cmd(
 
 
 @app.command("status")
-def status_cmd(ctx: typer.Context) -> None:
+def status_cmd(
+    ctx: typer.Context,
+    json_output: JsonOutput = False,
+) -> None:
     """Show local history database statistics and sync health."""
-    store = PlayStore(_config(ctx).db)
-    console.print(display.status_table(store.stats()))
+    info = PlayStore(_config(ctx).db).stats()
+    if json_output:
+        _emit_json(
+            {
+                "db_path": str(info.db_path),
+                "total_plays": info.total_plays,
+                "unique_tracks": info.unique_tracks,
+                "listening_seconds": info.total_duration_seconds,
+                "listening_time": display.format_duration(info.total_duration_seconds),
+                "first_play_at": info.first_play_at,
+                "last_play_at": info.last_play_at,
+                "last_synced_at": info.last_synced_at,
+                "last_error": info.last_error,
+                "last_error_at": info.last_error_at,
+            }
+        )
+        return
+    console.print(display.status_table(info))
 
 
 @app.command("top-artists")
@@ -275,10 +314,15 @@ def top_artists(
     until: Until = None,
     live: Live = False,
     no_sync: NoSync = False,
+    json_output: JsonOutput = False,
 ) -> None:
     """Most-played artists."""
-    entries = _load_entries(ctx, period, since, until, live, no_sync)
-    console.print(display.artists_table(analytics.top_artists(entries, limit)))
+    entries = _load_entries(ctx, period, since, until, live, no_sync, json_output)
+    artists = analytics.top_artists(entries, limit)
+    if json_output:
+        _emit_json([asdict(artist) for artist in artists])
+        return
+    console.print(display.artists_table(artists))
 
 
 @app.command("top-songs")
@@ -290,10 +334,15 @@ def top_songs(
     until: Until = None,
     live: Live = False,
     no_sync: NoSync = False,
+    json_output: JsonOutput = False,
 ) -> None:
     """Most-played tracks."""
-    entries = _load_entries(ctx, period, since, until, live, no_sync)
-    console.print(display.songs_table(analytics.top_songs(entries, limit)))
+    entries = _load_entries(ctx, period, since, until, live, no_sync, json_output)
+    songs = analytics.top_songs(entries, limit)
+    if json_output:
+        _emit_json([asdict(song) for song in songs])
+        return
+    console.print(display.songs_table(songs))
 
 
 @app.command("top-albums")
@@ -305,10 +354,14 @@ def top_albums(
     until: Until = None,
     live: Live = False,
     no_sync: NoSync = False,
+    json_output: JsonOutput = False,
 ) -> None:
     """Most-played albums."""
-    entries = _load_entries(ctx, period, since, until, live, no_sync)
+    entries = _load_entries(ctx, period, since, until, live, no_sync, json_output)
     albums = analytics.top_albums(entries, limit)
+    if json_output:
+        _emit_json([asdict(album) for album in albums])
+        return
     if not albums:
         console.print("[yellow]No album metadata found for the selected plays.[/yellow]")
         raise typer.Exit()
@@ -324,10 +377,15 @@ def recent(
     until: Until = None,
     live: Live = False,
     no_sync: NoSync = False,
+    json_output: JsonOutput = False,
 ) -> None:
     """Most recently played tracks in chronological order."""
-    entries = _load_entries(ctx, period, since, until, live, no_sync)
-    console.print(display.recent_table(analytics.recent_tracks(entries, limit)))
+    entries = _load_entries(ctx, period, since, until, live, no_sync, json_output)
+    tracks = analytics.recent_tracks(entries, limit)
+    if json_output:
+        _emit_json([asdict(track) for track in tracks])
+        return
+    console.print(display.recent_table(tracks))
 
 
 @app.command("summary")
@@ -339,17 +397,36 @@ def summary(
     until: Until = None,
     live: Live = False,
     no_sync: NoSync = False,
+    json_output: JsonOutput = False,
 ) -> None:
     """Top artists, songs, and albums with listening totals."""
-    entries = _load_entries(ctx, period, since, until, live, no_sync)
+    entries = _load_entries(ctx, period, since, until, live, no_sync, json_output)
+    artists = analytics.top_artists(entries, limit)
+    songs = analytics.top_songs(entries, limit)
+    albums = analytics.top_albums(entries, limit)
+    unique_tracks = analytics.unique_track_count(entries)
+    listening_seconds = analytics.total_listening_seconds(entries)
+    if json_output:
+        _emit_json(
+            {
+                "total_plays": len(entries),
+                "unique_tracks": unique_tracks,
+                "listening_seconds": listening_seconds,
+                "listening_time": display.format_duration(listening_seconds),
+                "top_artists": [asdict(artist) for artist in artists],
+                "top_songs": [asdict(song) for song in songs],
+                "top_albums": [asdict(album) for album in albums],
+            }
+        )
+        return
     console.print(
         display.summary_view(
-            analytics.top_artists(entries, limit),
-            analytics.top_songs(entries, limit),
-            analytics.top_albums(entries, limit),
+            artists,
+            songs,
+            albums,
             len(entries),
-            analytics.unique_track_count(entries),
-            analytics.total_listening_seconds(entries),
+            unique_tracks,
+            listening_seconds,
         )
     )
 

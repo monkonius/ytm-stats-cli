@@ -39,6 +39,7 @@ ytm-stats top-albums                # Top 10 albums from the local database.
 ytm-stats recent -n 15              # Last 15 logged plays, oldest to newest.
 ytm-stats summary -p 30d            # Last 30 days. Accepted values: 7d, 30d, 90d, all.
 ytm-stats summary --since 2026-12-01 --until 2026-12-31
+ytm-stats summary --json            # Print results as JSON for scripts and jq.
 ```
 
 On macOS, `launchd` can run `ytm-stats sync --quiet` in the background. If `browser.json` expires during a scheduled sync, `ytm-stats` sends one macOS notification and stays quiet until a sync succeeds.
@@ -68,6 +69,7 @@ ytm-stats summary --live            # Query YouTube Music directly and skip the 
 | `--until YYYY-MM-DD` | `top-artists`, `top-songs`, `top-albums`, `recent`, `summary` | None | Plays on or before the end of this local date. Cannot combine with `--period` or `--live`. |
 | `--live` | `top-artists`, `top-songs`, `top-albums`, `recent`, `summary` | Off | Query YouTube Music directly and skip the local database. |
 | `--no-sync` | `top-artists`, `top-songs`, `top-albums`, `recent`, `summary` | Off | Read the local database without syncing first. |
+| `--json` | `top-artists`, `top-songs`, `top-albums`, `recent`, `summary`, `status` | Off | Output results as JSON. Empty results emit `[]` or zero totals. |
 | `-q`, `--quiet` | `sync` | Off | Suppress output on a successful sync. |
 | `--interval INT` | `schedule install` | `10` | Minutes between background syncs. Minimum is 1. |
 

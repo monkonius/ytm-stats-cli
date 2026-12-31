@@ -1,4 +1,5 @@
 from datetime import UTC, datetime, timedelta
+import json
 
 from typer.testing import CliRunner
 
@@ -279,13 +280,111 @@ def test_until_and_since_closed_range_filters_plays(tmp_path):
 
     result = runner.invoke(
         cli.app,
-        ["--db", str(db_path), "top-songs", "--no-sync", "--since", "2026-12-11", "--until", "2026-12-15"],
+        ["--db", str(db_path), "top-songs", "--no-sync", "--since", "2026-12-11", "--until", "2026-12-15", "--json"],
     )
     assert result.exit_code == 0
-    assert "EndOfDay" in result.output
-    assert "Early" not in result.output
-    assert "NextDay" not in result.output
+    assert [row["title"] for row in json.loads(result.stdout)] == ["EndOfDay"]
 
     live_err = runner.invoke(cli.app, ["--db", str(db_path), "top-songs", "--live", "--until", "2026-12-15"])
     assert live_err.exit_code == 1
     assert "--until" in live_err.output
+
+
+def test_json_output_for_all_stats_and_status_commands(tmp_path):
+    db_path = tmp_path / "history.db"
+    _seed_store(db_path, datetime.now(UTC).isoformat())
+
+    artists = runner.invoke(cli.app, ["--db", str(db_path), "top-artists", "--no-sync", "--json"])
+    assert artists.exit_code == 0
+    assert json.loads(artists.stdout) == [{"name": "Saved Artist", "plays": 1}]
+
+    songs = runner.invoke(cli.app, ["--db", str(db_path), "top-songs", "--no-sync", "--json"])
+    assert songs.exit_code == 0
+    assert json.loads(songs.stdout) == [{"title": "Saved Track", "artist": "Saved Artist", "plays": 1}]
+
+    albums = runner.invoke(cli.app, ["--db", str(db_path), "top-albums", "--no-sync", "--json"])
+    assert albums.exit_code == 0
+    assert json.loads(albums.stdout) == [{"album": "Album", "artist": "Saved Artist", "plays": 1}]
+
+    recent = runner.invoke(cli.app, ["--db", str(db_path), "recent", "--no-sync", "--json"])
+    assert recent.exit_code == 0
+    recent_data = json.loads(recent.stdout)
+    assert len(recent_data) == 1
+    assert recent_data[0]["title"] == "Saved Track"
+    assert recent_data[0]["artist"] == "Saved Artist"
+    assert recent_data[0]["album"] == "Album"
+
+    summary = runner.invoke(cli.app, ["--db", str(db_path), "summary", "--no-sync", "--json"])
+    assert summary.exit_code == 0
+    summary_data = json.loads(summary.stdout)
+    assert summary_data == {
+        "total_plays": 1,
+        "unique_tracks": 1,
+        "listening_seconds": 180,
+        "listening_time": "3m",
+        "top_artists": [{"name": "Saved Artist", "plays": 1}],
+        "top_songs": [{"title": "Saved Track", "artist": "Saved Artist", "plays": 1}],
+        "top_albums": [{"album": "Album", "artist": "Saved Artist", "plays": 1}],
+    }
+
+    status = runner.invoke(cli.app, ["--db", str(db_path), "status", "--json"])
+    assert status.exit_code == 0
+    status_data = json.loads(status.stdout)
+    assert status_data["db_path"] == str(db_path)
+    assert status_data["total_plays"] == 1
+    assert status_data["unique_tracks"] == 1
+    assert status_data["listening_seconds"] == 180
+    assert status_data["listening_time"] == "3m"
+    assert status_data["last_error"] is None
+
+
+def test_json_empty_window_and_empty_albums_emit_valid_json(tmp_path):
+    db_path = tmp_path / "history.db"
+    store = PlayStore(db_path)
+    store.initialize()
+    store.save_sync_result(
+        [{"videoId": "v1", "title": "Single", "artists": [{"name": "Solo"}], "album": None, "duration": "2:00"}],
+        ["vid:v1"],
+        datetime.now(UTC).isoformat(),
+    )
+
+    albums = runner.invoke(cli.app, ["--db", str(db_path), "top-albums", "--no-sync", "--json"])
+    assert albums.exit_code == 0
+    assert json.loads(albums.stdout) == []
+
+    songs = runner.invoke(
+        cli.app, ["--db", str(db_path), "top-songs", "--no-sync", "--since", "2099-01-01", "--json"]
+    )
+    assert songs.exit_code == 0
+    assert json.loads(songs.stdout) == []
+
+    summary = runner.invoke(
+        cli.app, ["--db", str(db_path), "summary", "--no-sync", "--since", "2099-01-01", "--json"]
+    )
+    assert summary.exit_code == 0
+    assert json.loads(summary.stdout) == {
+        "total_plays": 0,
+        "unique_tracks": 0,
+        "listening_seconds": 0,
+        "listening_time": "0m",
+        "top_artists": [],
+        "top_songs": [],
+        "top_albums": [],
+    }
+
+
+def test_json_offline_warning_does_not_corrupt_stdout(tmp_path, monkeypatch):
+    db_path = tmp_path / "history.db"
+    stale_ts = (datetime.now(UTC) - timedelta(seconds=120)).isoformat()
+    store = _seed_store(db_path, stale_ts)
+
+    def offline(auth, db):
+        store.record_sync_error("Network down", datetime.now(UTC).isoformat())
+        raise ClientError("Network down")
+
+    monkeypatch.setattr(cli, "sync_once", offline)
+
+    result = runner.invoke(cli.app, ["--db", str(db_path), "top-songs", "--json"])
+    assert result.exit_code == 0
+    assert json.loads(result.stdout) == [{"title": "Saved Track", "artist": "Saved Artist", "plays": 1}]
+    assert "Network down" in result.stderr
