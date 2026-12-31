@@ -8,7 +8,7 @@ from pathlib import Path
 import sqlite3
 from typing import Any
 
-from ytm_stats.analytics import Entry, artist_names, title_of
+from ytm_stats.analytics import Entry, artist_names, parse_duration_seconds, title_of
 
 DEFAULT_DB_PATH = Path.home() / ".local" / "share" / "ytm-stats" / "history.db"
 
@@ -55,6 +55,7 @@ class StoreStats:
     last_synced_at: str | None
     last_error: str | None
     last_error_at: str | None
+    total_duration_seconds: int = 0
 
 
 @contextmanager
@@ -214,6 +215,7 @@ class PlayStore:
                 FROM plays
                 """
             ).fetchone()
+            durations = conn.execute("SELECT duration FROM plays WHERE duration IS NOT NULL").fetchall()
             state = conn.execute(
                 "SELECT synced_at, last_error, last_error_at FROM sync_state WHERE id = 1"
             ).fetchone()
@@ -226,4 +228,5 @@ class PlayStore:
             last_synced_at=(state["synced_at"] or None) if state else None,
             last_error=state["last_error"] if state else None,
             last_error_at=state["last_error_at"] if state else None,
+            total_duration_seconds=sum(parse_duration_seconds(row["duration"]) for row in durations),
         )

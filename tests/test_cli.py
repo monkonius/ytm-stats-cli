@@ -194,3 +194,59 @@ def test_sync_quiet_client_error_does_not_notify(tmp_path, monkeypatch):
     result = runner.invoke(cli.app, ["--db", str(db_path), "sync", "--quiet"])
     assert result.exit_code == 1
     assert notifications == []
+
+
+def test_top_albums_renders_albums_table(tmp_path):
+    db_path = tmp_path / "history.db"
+    _seed_store(db_path, datetime.now(UTC).isoformat())
+
+    result = runner.invoke(cli.app, ["--db", str(db_path), "top-albums", "--no-sync"])
+    assert result.exit_code == 0
+    assert "Top albums" in result.output
+    assert "Album" in result.output
+    assert "Saved Artist" in result.output
+
+
+def test_top_albums_empty_metadata_exits_cleanly(tmp_path):
+    db_path = tmp_path / "history.db"
+    store = PlayStore(db_path)
+    store.initialize()
+    store.save_sync_result(
+        [
+            {
+                "videoId": "v1",
+                "title": "Single",
+                "artists": [{"name": "Solo"}],
+                "album": None,
+                "duration": "2:00",
+            }
+        ],
+        ["vid:v1"],
+        datetime.now(UTC).isoformat(),
+    )
+
+    result = runner.invoke(cli.app, ["--db", str(db_path), "top-albums", "--no-sync"])
+    assert result.exit_code == 0
+    assert "No album metadata found for the selected plays." in result.output
+
+
+def test_summary_shows_totals_and_top_albums(tmp_path):
+    db_path = tmp_path / "history.db"
+    _seed_store(db_path, datetime.now(UTC).isoformat())
+
+    result = runner.invoke(cli.app, ["--db", str(db_path), "summary", "--no-sync"])
+    assert result.exit_code == 0
+    assert "1 play, 1 unique track, 3m estimated" in result.output
+    assert "Top artists" in result.output
+    assert "Top songs" in result.output
+    assert "Top albums" in result.output
+
+
+def test_status_shows_estimated_listening_time(tmp_path):
+    db_path = tmp_path / "history.db"
+    _seed_store(db_path, datetime.now(UTC).isoformat())
+
+    result = runner.invoke(cli.app, ["--db", str(db_path), "status"])
+    assert result.exit_code == 0
+    assert "Listening time" in result.output
+    assert "3m estimated" in result.output

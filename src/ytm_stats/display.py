@@ -1,11 +1,21 @@
 from rich.columns import Columns
-from rich.console import RenderableType
+from rich.console import Group, RenderableType
 from rich.panel import Panel
 from rich.table import Table
 from rich.text import Text
 
-from ytm_stats.analytics import ArtistCount, SongCount, Track
+from ytm_stats.analytics import AlbumCount, ArtistCount, SongCount, Track
 from ytm_stats.store import StoreStats, format_local_timestamp
+
+
+def format_duration(total_seconds: int) -> str:
+    if total_seconds <= 0:
+        return "0m"
+    if total_seconds < 60:
+        return "<1m"
+    minutes = total_seconds // 60
+    hours, rem_minutes = divmod(minutes, 60)
+    return f"{hours}h {rem_minutes}m" if hours else f"{rem_minutes}m"
 
 
 def _format_ts(iso_ts: str | None) -> str:
@@ -35,6 +45,13 @@ def songs_table(songs: list[SongCount]) -> Table:
     return table
 
 
+def albums_table(albums: list[AlbumCount]) -> Table:
+    table = _ranked_table("Top albums", "Album", "Artist")
+    for rank, album in enumerate(albums, start=1):
+        table.add_row(str(rank), Text(album.album, style="bold"), Text(album.artist), str(album.plays))
+    return table
+
+
 def recent_table(tracks: list[Track]) -> Table:
     table = Table(title="Recently played, oldest to newest", title_justify="left", title_style="bold magenta")
     table.add_column("Played", style="dim")
@@ -53,6 +70,8 @@ def status_table(stats: StoreStats) -> Table:
     table.add_row("Database", Text(str(stats.db_path)))
     table.add_row("Total plays", str(stats.total_plays))
     table.add_row("Unique tracks", str(stats.unique_tracks))
+    listening = f"{format_duration(stats.total_duration_seconds)} estimated" if stats.total_duration_seconds > 0 else "-"
+    table.add_row("Listening time", listening)
     table.add_row("First play", _format_ts(stats.first_play_at))
     table.add_row("Latest play", _format_ts(stats.last_play_at))
     table.add_row("Last sync", _format_ts(stats.last_synced_at))
@@ -66,8 +85,24 @@ def status_table(stats: StoreStats) -> Table:
     return table
 
 
-def summary_view(artists: list[ArtistCount], songs: list[SongCount]) -> RenderableType:
-    return Columns([artists_table(artists), songs_table(songs)], padding=(1, 4))
+def summary_view(
+    artists: list[ArtistCount],
+    songs: list[SongCount],
+    albums: list[AlbumCount],
+    total_plays: int,
+    unique_tracks: int,
+    listening_seconds: int,
+) -> RenderableType:
+    play_noun = "play" if total_plays == 1 else "plays"
+    track_noun = "unique track" if unique_tracks == 1 else "unique tracks"
+    header = Text(
+        f"{total_plays} {play_noun}, {unique_tracks} {track_noun}, {format_duration(listening_seconds)} estimated",
+        style="dim",
+    )
+    tables = [artists_table(artists), songs_table(songs)]
+    if albums:
+        tables.append(albums_table(albums))
+    return Group(header, Columns(tables, padding=(1, 4)))
 
 
 def warning_panel(message: str, hint: str | None = None) -> Panel:

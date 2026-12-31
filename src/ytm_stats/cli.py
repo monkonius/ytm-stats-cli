@@ -15,8 +15,8 @@ app = typer.Typer(
     help="Personal listening stats from your YouTube Music history.",
     epilog=(
         "\b\n"
-        "Stats command options (top-artists, top-songs, recent, summary):\n"
-        "  -n, --limit INT     Rows to show (defaults: 10, 10, 15, 5)\n"
+        "Stats command options (top-artists, top-songs, top-albums, recent, summary):\n"
+        "  -n, --limit INT     Rows to show (defaults: 10, 10, 10, 15, 5)\n"
         "  -p, --period TEXT   Time window: 7d, 30d, 90d, or all (default: all)\n"
         "  --since YYYY-MM-DD  Plays on or after a local date\n"
         "  --live              Query YouTube Music directly, skip local database\n"
@@ -272,6 +272,24 @@ def top_songs(
     console.print(display.songs_table(analytics.top_songs(entries, limit)))
 
 
+@app.command("top-albums")
+def top_albums(
+    ctx: typer.Context,
+    limit: Limit = 10,
+    period: Period = "all",
+    since: Since = None,
+    live: Live = False,
+    no_sync: NoSync = False,
+) -> None:
+    """Most-played albums."""
+    entries = _load_entries(ctx, period, since, live, no_sync)
+    albums = analytics.top_albums(entries, limit)
+    if not albums:
+        console.print("[yellow]No album metadata found for the selected plays.[/yellow]")
+        raise typer.Exit()
+    console.print(display.albums_table(albums))
+
+
 @app.command("recent")
 def recent(
     ctx: typer.Context,
@@ -295,9 +313,18 @@ def summary(
     live: Live = False,
     no_sync: NoSync = False,
 ) -> None:
-    """Top artists and top songs side by side."""
+    """Top artists, songs, and albums with listening totals."""
     entries = _load_entries(ctx, period, since, live, no_sync)
-    console.print(display.summary_view(analytics.top_artists(entries, limit), analytics.top_songs(entries, limit)))
+    console.print(
+        display.summary_view(
+            analytics.top_artists(entries, limit),
+            analytics.top_songs(entries, limit),
+            analytics.top_albums(entries, limit),
+            len(entries),
+            analytics.unique_track_count(entries),
+            analytics.total_listening_seconds(entries),
+        )
+    )
 
 
 @schedule_app.command("install")

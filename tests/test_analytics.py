@@ -3,13 +3,19 @@ import pytest
 from ytm_stats.analytics import (
     UNKNOWN_ARTIST,
     UNKNOWN_TITLE,
+    AlbumCount,
     ArtistCount,
     SongCount,
     Track,
+    parse_duration_seconds,
     recent_tracks,
+    top_albums,
     top_artists,
     top_songs,
+    total_listening_seconds,
+    unique_track_count,
 )
+from ytm_stats.display import format_duration
 
 
 def entry(video_id, title, artists, album=None, played="Today"):
@@ -97,4 +103,54 @@ def test_recent_tracks_handles_missing_album():
 def test_empty_history():
     assert top_artists([], 5) == []
     assert top_songs([], 5) == []
+    assert top_albums([], 5) == []
     assert recent_tracks([], 5) == []
+    assert unique_track_count([]) == 0
+    assert total_listening_seconds([]) == 0
+
+
+def test_top_albums_groups_by_album_and_primary_artist():
+    payload = [
+        entry("a1", "One", ["Daft Punk"], "Random Access Memories"),
+        entry("a2", "Two", ["Daft Punk", "Pharrell Williams"], "Random Access Memories"),
+        entry("b1", "Three", ["Artist A"], "Greatest Hits"),
+        entry("c1", "Four", ["Artist B"], "Greatest Hits"),
+        entry("d1", "Single", ["Solo"], None),
+    ]
+    assert top_albums(payload, 10) == [
+        AlbumCount("Random Access Memories", "Daft Punk", 2),
+        AlbumCount("Greatest Hits", "Artist A", 1),
+        AlbumCount("Greatest Hits", "Artist B", 1),
+    ]
+    assert top_albums(payload, 1) == [AlbumCount("Random Access Memories", "Daft Punk", 2)]
+
+
+def test_parse_duration_seconds_and_total_listening_seconds():
+    assert parse_duration_seconds("3:30") == 210
+    assert parse_duration_seconds("1:02:03") == 3723
+    assert parse_duration_seconds(" 4:05 ") == 245
+    assert parse_duration_seconds(None) == 0
+    assert parse_duration_seconds("") == 0
+    assert parse_duration_seconds("bad") == 0
+    assert parse_duration_seconds("1:2:3:4") == 0
+    assert parse_duration_seconds("1:xx") == 0
+
+    payload = [
+        {**entry("a1", "A", ["Artist"]), "duration": "3:30"},
+        {**entry("b1", "B", ["Artist"]), "duration": "1:00:00"},
+        {**entry("c1", "C", ["Artist"]), "duration": None},
+    ]
+    assert total_listening_seconds(payload) == 3810
+
+
+def test_format_duration():
+    assert format_duration(0) == "0m"
+    assert format_duration(45) == "<1m"
+    assert format_duration(60) == "1m"
+    assert format_duration(1920) == "32m"
+    assert format_duration(5520) == "1h 32m"
+    assert format_duration(90000) == "25h 0m"
+
+
+def test_unique_track_count(history):
+    assert unique_track_count(history) == 4

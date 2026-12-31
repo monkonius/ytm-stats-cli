@@ -71,6 +71,7 @@ def test_store_since_filter_and_stats(tmp_path):
     info = store.stats()
     assert info.total_plays == 3
     assert info.unique_tracks == 2
+    assert info.total_duration_seconds == 630
     assert info.first_play_at == t1
     assert info.last_play_at == t2
     assert info.last_synced_at == t2
