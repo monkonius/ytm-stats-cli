@@ -1,5 +1,6 @@
 from datetime import UTC, datetime, timedelta
 import json
+import stat
 
 from typer.testing import CliRunner
 
@@ -388,3 +389,76 @@ def test_json_offline_warning_does_not_corrupt_stdout(tmp_path, monkeypatch):
     assert result.exit_code == 0
     assert json.loads(result.stdout) == [{"title": "Saved Track", "artist": "Saved Artist", "plays": 1}]
     assert "Network down" in result.stderr
+
+
+VALID_RAW_HEADERS = "\n".join(
+    [
+        "cookie: __Secure-3PAPISID=abc123; SID=def456",
+        "authorization: SAPISIDHASH 1700000000_0123456789abcdef",
+        "x-goog-authuser: 0",
+    ]
+)
+
+
+def test_auth_command_validates_saves_and_clears_sync_error(tmp_path, monkeypatch):
+    auth_path = tmp_path / "browser.json"
+    db_path = tmp_path / "history.db"
+    store = _seed_store(db_path, datetime.now(UTC).isoformat())
+    store.record_sync_error("Headers expired", datetime.now(UTC).isoformat())
+    store.mark_auth_notified(datetime.now(UTC).isoformat())
+
+    fetched = [
+        {
+            "videoId": "v2",
+            "title": "New Track",
+            "artists": [{"name": "New Artist"}],
+            "album": {"name": "Album 2"},
+            "duration": "2:30",
+        },
+        {
+            "videoId": "v1",
+            "title": "Saved Track",
+            "artists": [{"name": "Saved Artist"}],
+            "album": {"name": "Album"},
+            "duration": "3:00",
+        },
+    ]
+    monkeypatch.setattr(cli, "fetch_history", lambda _client: fetched)
+
+    result = runner.invoke(
+        cli.app,
+        ["--auth", str(auth_path), "--db", str(db_path), "auth"],
+        input=VALID_RAW_HEADERS,
+    )
+    assert result.exit_code == 0
+    assert "Saved auth headers" in result.output
+    assert "Recorded 1 new play." in result.output
+    assert stat.S_IMODE(auth_path.stat().st_mode) == 0o600
+    saved = json.loads(auth_path.read_text(encoding="utf-8"))
+    assert saved["x-goog-authuser"] == "0"
+
+    refreshed = store.get_sync_state()
+    assert refreshed is not None
+    assert refreshed.last_error is None
+    assert refreshed.auth_notified_at is None
+    assert store.stats().total_plays == 2
+
+
+def test_auth_command_preserves_existing_file_on_failed_validation(tmp_path, monkeypatch):
+    auth_path = tmp_path / "browser.json"
+    db_path = tmp_path / "history.db"
+    auth_path.write_text('{"sentinel": true}', encoding="utf-8")
+
+    def reject(_client):
+        raise AuthError("Rejected session")
+
+    monkeypatch.setattr(cli, "fetch_history", reject)
+
+    result = runner.invoke(
+        cli.app,
+        ["--auth", str(auth_path), "--db", str(db_path), "auth"],
+        input=VALID_RAW_HEADERS,
+    )
+    assert result.exit_code == 1
+    assert "Rejected session" in result.output
+    assert auth_path.read_text(encoding="utf-8") == '{"sentinel": true}'

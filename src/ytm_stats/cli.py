@@ -2,13 +2,23 @@ from dataclasses import asdict, dataclass
 from datetime import UTC, date, datetime, timedelta
 import json
 from pathlib import Path
+import sys
 from typing import Annotated
 
 import typer
 from rich.console import Console
 
 from ytm_stats import analytics, display, schedule
-from ytm_stats.client import AUTH_HINT, AuthError, ClientError, History, fetch_history, load_client
+from ytm_stats.client import (
+    AUTH_HINT,
+    AuthError,
+    ClientError,
+    History,
+    fetch_history,
+    load_client,
+    parse_browser_headers,
+    write_auth_headers,
+)
 from ytm_stats.store import DEFAULT_DB_PATH, PlayStore
 from ytm_stats.sync import is_sync_stale, sync_once
 
@@ -51,7 +61,7 @@ _ANCHOR_LOST_MSG = (
     "History overlap was lost because more than 200 tracks were played or history was cleared. "
     "Reset the snapshot without logging plays."
 )
-_AUTH_EXPIRED_NOTIFICATION = "YouTube Music session expired. Refresh browser.json and run ytm-stats sync."
+_AUTH_EXPIRED_NOTIFICATION = "YouTube Music session expired. Run ytm-stats auth to refresh browser.json."
 
 Limit = Annotated[int, typer.Option("--limit", "-n", min=1, help="Number of rows to show.")]
 Period = Annotated[str, typer.Option("--period", "-p", help="Time window: 7d, 30d, 90d, or all.")]
@@ -216,7 +226,7 @@ def _load_entries(
         err_console.print(
             display.warning_panel(
                 f"Last sync failed: {state.last_error}",
-                "Fix the issue and run ytm-stats sync. If headers expired, refresh browser.json.",
+                "Fix the issue and run ytm-stats sync. If headers expired, run ytm-stats auth.",
             )
         )
 
@@ -233,6 +243,50 @@ def _load_entries(
             )
         raise typer.Exit()
     return entries
+
+
+@app.command("auth")
+def auth_cmd(ctx: typer.Context) -> None:
+    """Refresh browser.json from copied YouTube Music request headers."""
+    cfg = _config(ctx)
+    if sys.stdin.isatty():
+        console.print(
+            "1. Open https://music.youtube.com in a signed-in private or incognito window.\n"
+            "2. Open the DevTools Network tab and filter for /browse.\n"
+            "3. Click around until a POST request to browse appears and copy its request headers.\n"
+            "4. Paste the headers below, then press Ctrl-D.\n"
+        )
+        try:
+            headers_raw = sys.stdin.read()
+        except KeyboardInterrupt:
+            console.print("Canceled.")
+            raise typer.Exit(code=130) from None
+    else:
+        headers_raw = sys.stdin.read()
+
+    try:
+        headers, client = parse_browser_headers(headers_raw)
+        history = fetch_history(client)
+    except (AuthError, ClientError) as exc:
+        err_console.print(display.error_panel(str(exc)))
+        raise typer.Exit(code=1) from None
+
+    write_auth_headers(cfg.auth, headers)
+    result = sync_once(cfg.auth, cfg.db, fetcher=lambda _: history)
+    console.print(f"[green]Saved auth headers[/green] to {cfg.auth}.")
+    if result.seeded:
+        console.print(
+            f"[green]Initialized baseline snapshot[/green] with {result.total_history} tracks. "
+            "Future syncs will record new plays."
+        )
+    elif result.anchor_lost:
+        console.print(
+            "[yellow]History overlap was lost[/yellow] because more than 200 tracks were played or history was cleared. "
+            f"Reset the snapshot to {result.total_history} tracks without logging plays."
+        )
+    else:
+        noun = "play" if result.recorded == 1 else "plays"
+        console.print(f"[green]Recorded {result.recorded} new {noun}.[/green]")
 
 
 @app.command("sync")

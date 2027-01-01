@@ -16,12 +16,13 @@ pip install -e ".[dev]"
 
 `ytm-stats-cli` uses [ytmusicapi browser authentication](https://ytmusicapi.readthedocs.io/en/stable/setup/browser.html).
 
-1. Open https://music.youtube.com in a signed-in private or incognito window and open the DevTools Network tab.
-2. Filter for `/browse` and click around until a POST request to `browse` appears.
-3. Copy its request headers. In Firefox, select Copy Request Headers. In Chrome, select the raw request headers text.
-4. Run `ytmusicapi browser`, paste the headers, and press `Ctrl-D`.
+1. Run `ytm-stats auth`.
+2. Open https://music.youtube.com in a signed-in private or incognito window and open the DevTools Network tab.
+3. Filter for `/browse` and click around until a POST request to `browse` appears.
+4. Copy its request headers. In Firefox, select Copy Request Headers. In Chrome, select the raw request headers text.
+5. Paste the headers into the terminal and press `Ctrl-D`. On macOS, you can also run `pbpaste | ytm-stats auth`.
 
-This writes `browser.json` to the current directory. The file contains your session cookies, and `.gitignore` excludes it from Git. Keep it private. Copying headers from a fresh incognito window and closing that window without signing out helps the session last longer. If `ytm-stats` reports expired headers, repeat these steps and run `ytm-stats sync` once to clear the error.
+`ytm-stats auth` checks the copied headers against YouTube Music before saving `browser.json` with owner-only permissions (`0600`), then runs a sync to clear any previous auth error. The file contains your session cookies, and `.gitignore` excludes it from Git. Keep it private. Copying headers from a fresh incognito window and closing that window without signing out helps the session last longer. If `ytm-stats` reports expired headers, run `ytm-stats auth` again.
 
 ## Usage
 
