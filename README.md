@@ -87,5 +87,6 @@ ytm-stats summary --live            # Query YouTube Music directly and skip the 
 
 ```bash
 source .venv/bin/activate
+ruff check .
 pytest
 ```

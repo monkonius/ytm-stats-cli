@@ -1,6 +1,6 @@
-from datetime import UTC, datetime
 import sqlite3
 import subprocess
+from datetime import UTC, datetime
 
 import pytest
 import typer
@@ -142,7 +142,8 @@ def test_store_migrates_legacy_sync_state_and_tracks_auth_notification(tmp_path)
             """
         )
         conn.execute(
-            "INSERT INTO sync_state (id, snapshot_json, synced_at, last_error, last_error_at) VALUES (1, '[]', '', NULL, NULL)"
+            "INSERT INTO sync_state (id, snapshot_json, synced_at, last_error, last_error_at) "
+            "VALUES (1, '[]', '', NULL, NULL)"
         )
     conn.close()
 

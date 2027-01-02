@@ -1,8 +1,8 @@
+import json
+import sys
 from dataclasses import asdict, dataclass
 from datetime import UTC, date, datetime, timedelta
-import json
 from pathlib import Path
-import sys
 from typing import Annotated
 
 import typer
@@ -281,8 +281,8 @@ def auth_cmd(ctx: typer.Context) -> None:
         )
     elif result.anchor_lost:
         console.print(
-            "[yellow]History overlap was lost[/yellow] because more than 200 tracks were played or history was cleared. "
-            f"Reset the snapshot to {result.total_history} tracks without logging plays."
+            "[yellow]History overlap was lost[/yellow] because more than 200 tracks were played "
+            f"or history was cleared. Reset the snapshot to {result.total_history} tracks without logging plays."
         )
     else:
         noun = "play" if result.recorded == 1 else "plays"
@@ -325,8 +325,8 @@ def sync_cmd(
         )
     elif result.anchor_lost:
         console.print(
-            "[yellow]History overlap was lost[/yellow] because more than 200 tracks were played or history was cleared. "
-            f"Reset the snapshot to {result.total_history} tracks without logging plays."
+            "[yellow]History overlap was lost[/yellow] because more than 200 tracks were played "
+            f"or history was cleared. Reset the snapshot to {result.total_history} tracks without logging plays."
         )
     else:
         noun = "play" if result.recorded == 1 else "plays"

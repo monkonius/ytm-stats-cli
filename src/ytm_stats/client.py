@@ -1,7 +1,7 @@
 import json
 import os
-from pathlib import Path
 import tempfile
+from pathlib import Path
 from typing import Any
 
 import requests
@@ -78,9 +78,12 @@ def fetch_history(client: YTMusic) -> History:
     try:
         return client.get_history()
     except YTMusicServerError as exc:
-        # A signed-out session gets HTTP 200 with a "Sign in" message that has no notifier title, so the error arg is None.
+        # Signed-out sessions return HTTP 200 with a "Sign in" message and no notifier title,
+        # so ytmusicapi raises with error arg None.
         if (exc.args and exc.args[0] is None) or any(code in str(exc) for code in ("HTTP 401", "HTTP 403")):
-            raise AuthError("YouTube Music treated the request as signed out; the session headers have likely expired.") from exc
+            raise AuthError(
+                "YouTube Music treated the request as signed out; the session headers have likely expired."
+            ) from exc
         raise ClientError(f"YouTube Music returned an error: {exc}") from exc
     except KeyError as exc:
         raise ClientError("Unexpected history layout from YouTube Music; try upgrading ytmusicapi.") from exc

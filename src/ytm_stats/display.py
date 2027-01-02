@@ -70,7 +70,9 @@ def status_table(stats: StoreStats) -> Table:
     table.add_row("Database", Text(str(stats.db_path)))
     table.add_row("Total plays", str(stats.total_plays))
     table.add_row("Unique tracks", str(stats.unique_tracks))
-    listening = f"{format_duration(stats.total_duration_seconds)} estimated" if stats.total_duration_seconds > 0 else "-"
+    listening = (
+        f"{format_duration(stats.total_duration_seconds)} estimated" if stats.total_duration_seconds > 0 else "-"
+    )
     table.add_row("Listening time", listening)
     table.add_row("First play", _format_ts(stats.first_play_at))
     table.add_row("Latest play", _format_ts(stats.last_play_at))

@@ -1,9 +1,9 @@
-from dataclasses import dataclass
 import os
-from pathlib import Path
 import plistlib
 import subprocess
 import sys
+from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 LAUNCHD_LABEL = "com.ytm-stats.sync"

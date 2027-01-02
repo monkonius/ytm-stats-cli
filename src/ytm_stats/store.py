@@ -1,11 +1,11 @@
+import fcntl
+import json
+import sqlite3
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
-import fcntl
-import json
 from pathlib import Path
-import sqlite3
 from typing import Any
 
 from ytm_stats.analytics import Entry, artist_names, parse_duration_seconds, title_of
